@@ -96,7 +96,7 @@ describe("e2e full pipeline — extraction → bucket → chunking → embedding
         // -----------------------------------------------------------------
         const chunkSubmit = await client.chunking.jobs.create({
           bucketUid: bucket,
-          chunking: { method: "section_greedy", tMin: 100, tMax: 512 },
+          chunking: { method: "recursive", chunkSize: 512, chunkOverlap: 64 },
         });
         const chunkJobUid = (chunkSubmit as Record<string, unknown>).job_uid as string;
         expect(typeof chunkJobUid).toBe("string");

@@ -271,67 +271,84 @@ Attach extraction request UIDs (and optionally specific document UIDs) to a buck
 Chunking jobs over a bucket.
 
 - `client.chunking.jobs.create({ bucketUid, chunking })`
-Submit a chunking job. Pass a config matching one of the three chunking schemas — `SectionGreedyConfig`, `MdHeaderLevelConfig`, or `BlockWindowConfig` — described below.
+Submit a chunking job. Pass a config for one of the five methods (`recursive`, `fixed_size`, `sentence`, `markdown_header`, `by_title`), described below. The config is validated before the request is sent; an invalid one throws `NeuroLinkerConfigError`.
 
 - `client.chunking.jobs.get(bucketUid, jobUid)`
-Retrieve the current state of a chunking job.
+Retrieve the current state of a chunking job. `failed_files` lists the markdown files that could not be read or split (`file_name`, `source_path`, `error`): on `completed` the other files were chunked; on `failed` every file is listed there or `error` explains why. A bucket without markdown, or where every file fails, ends `failed`.
 
 - `client.chunking.jobs.wait(bucketUid, jobUid, { timeoutS?, pollIntervalS?, pollMaxIntervalS? })`
-Poll until terminal status, with the same overrides as `waitForRequest`.
+Poll until the job is `completed` or `failed`, with the same overrides as `waitForRequest`.
 
 - `client.chunking.analyze(bucketUid)`
-Run statistical analysis on a bucket **after a chunking job has completed** — returns chunk-size distribution and a base64-encoded plot built from the existing output. Useful for inspecting the result of a chunking pass and deciding whether to re-run with adjusted parameters.
+Run statistical analysis on a bucket **after a chunking job has completed** - returns chunk-size distribution and a base64-encoded plot built from the existing output. Useful for inspecting the result of a chunking pass and deciding whether to re-run with adjusted parameters.
 
 - `client.chunking.results(bucketUid)`
 Fetch the chunking output files for a bucket. Returns a `Record<string, Buffer>`. File content transits directly between the client and storage, not through the API server.
 
 ### Choosing a chunking strategy
 
-Three strategies are available — pick based on your document structure:
+Five strategies are available. Pick based on your documents and queries:
 
-| Strategy | Best for | What it does |
-|---|---|---|
-| `SectionGreedyConfig` | Well-structured documents (papers, reports, manuals). **Recommended default.** | Respects natural section boundaries and packs each chunk to a token budget (`tMin`–`tMax`) |
-| `MdHeaderLevelConfig` | FAQ-style or hierarchical knowledge bases where chunks should map 1:1 to headings | Splits at heading boundaries up to `chunkAtLevel` |
-| `BlockWindowConfig` | Unstructured or continuous text (transcripts, plain narratives) where natural boundaries don't help | Sliding window over blocks with configurable overlap |
+| `method` (schema) | Best for | What it does | Method options |
+|---|---|---|---|
+| `recursive` (`RecursiveConfig`) | Most documents. **General-purpose default.** | Splits on the largest natural boundary that fits (paragraph, line, sentence, word) and packs the pieces up to `chunkSize` tokens, with `chunkOverlap` tokens repeated between chunks | `chunkSize`, `chunkOverlap` |
+| `fixed_size` (`FixedSizeConfig`) | Uniform chunk sizes, benchmarking, unstructured text | Windows of exactly `chunkSize` tokens with `chunkOverlap` tokens of overlap, cut anywhere in the text | `chunkSize`, `chunkOverlap` |
+| `sentence` (`SentenceConfig`) | Prose, Q&A, legal and narrative text where a cut sentence loses meaning | Packs whole sentences up to `chunkSize` tokens, with whole-sentence overlap | `chunkSize`, `chunkOverlap` |
+| `markdown_header` (`MarkdownHeaderConfig`) | FAQ-style or hierarchical knowledge bases where chunks should map 1:1 to headings | One chunk per section at `headingLevel`; deeper sections stay with their parent, oversized sections are split to fit `chunkSize` | `headingLevel`, `chunkSize` |
+| `by_title` (`ByTitleConfig`) | Well-structured documents (manuals, reports, papers) | A new chunk at every heading; short sections are combined while the chunk is below `minChunkSize` and the result fits `chunkSize` | `chunkSize`, `minChunkSize` |
 
-Example configurations:
+In every strategy figures and tables are kept whole (a figure or table larger than `chunkSize` becomes its own chunk).
+
+Every method also takes `tokenizer`, `parseFigures`, `parseTables`, `parseHeaders`, `parseFooters` and `metadataRequestUid`. An option that does not belong to the chosen method is rejected.
+
+Example configurations (plain objects work too; the schemas give the same validation up front):
 
 ```ts
 import {
-  BlockWindowConfig,
-  MdHeaderLevelConfig,
-  SectionGreedyConfig,
+  ByTitleConfig,
+  FixedSizeConfig,
+  MarkdownHeaderConfig,
+  RecursiveConfig,
+  SentenceConfig,
 } from "neurolinker-sdk";
 
-// (1) Structure-aware: respects natural sections, packs each chunk to a token budget.
-SectionGreedyConfig.parse({
-  method: "section_greedy",
-  tMin: 200,
-  tMax: 1500,                               // token budget per chunk
-  modelName: "Alibaba-NLP/gte-large-en-v1.5", // tokenizer used for the budget
+// (1) General-purpose default.
+RecursiveConfig.parse({
+  method: "recursive",
+  chunkSize: 512,                                       // tokens
+  chunkOverlap: 64,
+  tokenizer: { provider: "huggingface", name: "BAAI/bge-m3" },
   parseFigures: true,
   parseTables: true,
   parseHeaders: true,
   parseFooters: false,
 });
 
-// (2) Markdown-header-aware: splits at headings up to a given level.
-MdHeaderLevelConfig.parse({
-  method: "md_header_level",
-  chunkAtLevel: 2,
+// (2) Exact token windows, measured with the OpenAI tokenizer.
+FixedSizeConfig.parse({
+  method: "fixed_size",
+  chunkSize: 400,
+  chunkOverlap: 40,
+  tokenizer: { provider: "tiktoken", name: "cl100k_base" },
 });
 
-// (3) Sliding window over blocks with configurable overlap.
-BlockWindowConfig.parse({
-  method: "block_window",
-  tMax: 1000,
-  overlapBlocks: 2,
-  overlapMode: "within_budget", // or "extra_budget"
-});
+// (3) Whole sentences only.
+SentenceConfig.parse({ method: "sentence", chunkSize: 384, chunkOverlap: 48 });
+
+// (4) One chunk per "##" section.
+MarkdownHeaderConfig.parse({ method: "markdown_header", headingLevel: 2, chunkSize: 1024 });
+
+// (5) A chunk per section, combining sections shorter than 128 tokens.
+ByTitleConfig.parse({ method: "by_title", chunkSize: 1024, minChunkSize: 128 });
 ```
 
-`modelName` (available on all three methods) is the Hugging Face Hub repository id (`org/model`) of the tokenizer used to measure the token budget.
+Defaults when an option is omitted (applied by the server): `chunkSize` 512, `chunkOverlap` 64, `minChunkSize` 128, `headingLevel` 2, `parseFigures` / `parseTables` / `parseHeaders` true, `parseFooters` false. With a custom `chunkSize`, an omitted `chunkOverlap` defaults to `chunkSize / 8` and an omitted `minChunkSize` to `chunkSize / 4` (rounded down, capped at the defaults above). `chunkSize` is an integer from 16 to 8192; `chunkOverlap` and `minChunkSize` must be >= 0 and below the chunk size (the given `chunkSize`, or 512 when omitted); `headingLevel` is 1 to 6 (1 = `#`).
+
+`tokenizer` measures `chunkSize` and overlap; match it to the embedding model you will use. `provider: "huggingface"` (the default provider) takes a Hugging Face Hub repository id (`org/model`); `provider: "tiktoken"` takes an OpenAI encoding, `cl100k_base` (`text-embedding-3-*`, `text-embedding-ada-002`) or `o200k_base`. Without `tokenizer` the server uses huggingface `BAAI/bge-m3`, the tokenizer of `ainexxo-bge-m3`. A Hugging Face repository that is missing, private or gated is rejected when the job is submitted.
+
+`metadataRequestUid` names a markdown field extraction run on the bucket (see `extractFieldsFromMarkdown`). It is recorded with the chunks, and the vector load joins its per-document fields on every record as `meta_<field>`.
+
+> Breaking change in 0.3.0: the old methods `section_greedy`, `md_header_level` and `block_window` and their options (`modelName`, `tMin`, `tMax`, `chunkAtLevel`, `overlapBlocks`, `overlapMode`) are removed; the API no longer accepts them. `SectionGreedyConfig`, `MdHeaderLevelConfig` and `BlockWindowConfig` are replaced by the five schemas above.
 
 ## Embedding
 
@@ -719,7 +736,7 @@ import {
   NeuroLinker,
   extractRequestUid,
   extractDocumentIds,
-  SectionGreedyConfig,
+  RecursiveConfig,
   Content,
   EmbeddingVector,
   CollectionSchema,
@@ -747,7 +764,7 @@ await client.management.buckets.addSources(bucketUid, {
 // 3. Chunk
 const chunkJob = await client.chunking.jobs.create({
   bucketUid,
-  chunking: SectionGreedyConfig.parse({ method: "section_greedy", tMin: 100, tMax: 512 }),
+  chunking: RecursiveConfig.parse({ method: "recursive", chunkSize: 512, chunkOverlap: 64 }),
 });
 await client.chunking.jobs.wait(bucketUid, chunkJob.job_uid as string);
 

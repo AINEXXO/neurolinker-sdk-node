@@ -15,14 +15,25 @@ export {
 
 // Chunking
 export {
-  BlockWindowConfig,
+  ByTitleConfig,
   ChunkingConfig,
-  MdHeaderLevelConfig,
-  SectionGreedyConfig,
-  type BlockWindowConfigInput,
+  DEFAULT_CHUNK_SIZE,
+  FixedSizeConfig,
+  MAX_CHUNK_SIZE,
+  MIN_CHUNK_SIZE,
+  MarkdownHeaderConfig,
+  RecursiveConfig,
+  SentenceConfig,
+  TIKTOKEN_ENCODINGS,
+  TokenizerConfig,
+  type ByTitleConfigInput,
   type ChunkingConfigInput,
-  type MdHeaderLevelConfigInput,
-  type SectionGreedyConfigInput,
+  type ChunkingMethod,
+  type FixedSizeConfigInput,
+  type MarkdownHeaderConfigInput,
+  type RecursiveConfigInput,
+  type SentenceConfigInput,
+  type TokenizerConfigInput,
 } from "./chunking/index.js";
 
 // Embedding

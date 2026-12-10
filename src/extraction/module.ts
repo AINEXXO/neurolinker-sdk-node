@@ -1,6 +1,11 @@
 import { waitForTerminalStatus } from "../polling.js";
 import { DocumentsResource } from "./documents.js";
-import { DocumentUpload, EnrichmentMode, ExtractResource } from "./extract.js";
+import {
+  DocumentUpload,
+  EnrichmentMode,
+  ExtractResource,
+  type MarkdownFieldExtractionArgs,
+} from "./extract.js";
 import { extractStatus, extractionTimeoutSuffix } from "./helpers.js";
 import { StatusResource } from "./status.js";
 import { TasksResource } from "./tasks.js";
@@ -53,6 +58,10 @@ export class ExtractionModule {
     alias?: string;
     description?: string;
     enrichmentMode?: EnrichmentMode;
+    /** Re-read pages with tables or charts with a large vision model
+     * (server default true). `false` keeps the layout model's reading:
+     * faster and cheaper, less accurate on tables and charts. */
+    tableReread?: boolean;
   }): Promise<Record<string, unknown>> {
     return await this._extract.extract(args);
   }
@@ -67,12 +76,11 @@ export class ExtractionModule {
     return await this._extract.extractFields(args);
   }
 
-  async extractFieldsFromMarkdown(args: {
-    jsonSchema: Record<string, unknown>;
-    documentIds: string[];
-    alias?: string;
-    description?: string;
-  }): Promise<Record<string, unknown>> {
+  /** Extract scalar fields from the markdown of already full-extracted
+   * documents, named by exactly one of `documentIds` or `bucketUid`. */
+  async extractFieldsFromMarkdown(
+    args: MarkdownFieldExtractionArgs,
+  ): Promise<Record<string, unknown>> {
     return await this._extract.extractFieldsFromMarkdown(args);
   }
 

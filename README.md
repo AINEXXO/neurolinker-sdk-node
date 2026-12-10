@@ -143,8 +143,8 @@ PDF processing — full extraction or schema-based field extraction. The two pip
 
 Both reserve credits at submit time on a per-page basis (see the platform documentation for pricing).
 
-- `client.extraction.extract({ documents?, urls?, alias?, description?, enrichmentMode? })`
-Submit a full-extraction job. Provide **either** `documents: [{ filename: "file.pdf", content: <Buffer> }]` (local PDF) **or** `urls: ["https://..."]` (PDF URLs). The two are mutually exclusive — exactly one is required. Optional `enrichmentMode` is `"base"` (Picture/Table get description only) or `"turbo"` (description + `extracted_text` + `legend` with neighbouring-page context). Omit to use the backend default.
+- `client.extraction.extract({ documents?, urls?, alias?, description?, enrichmentMode?, tableReread? })`
+Submit a full-extraction job. Provide **either** `documents: [{ filename: "file.pdf", content: <Buffer> }]` (local PDF) **or** `urls: ["https://..."]` (PDF URLs). The two are mutually exclusive — exactly one is required. Optional `enrichmentMode` is `"base"` (Picture/Table get description only) or `"turbo"` (description + `extracted_text` + `legend` with neighbouring-page context). Omit to use the backend default. Optional `tableReread` (server default `true`) re-reads every page that has a table or a chart with a large vision model and keeps its reading of those tables and chart data: more accurate, slower (one extra model call per such page) and more costly. `false` keeps the layout model's reading.
 
 - `client.extraction.extractFields({ jsonSchema, documents?, urls?, alias?, description? })`
 Submit a field-extraction job. `jsonSchema` is required and must follow JSON Schema Draft 7 (supported subset). Provide **either** `documents: [{ filename: "file.pdf", content: <Buffer> }]` (local PDFs) **or** `urls: ["https://..."]` (PDF URLs). Same XOR rule as `extract`. Example:
@@ -177,8 +177,8 @@ await client.extraction.extractFields({
 
 After completion, retrieve the extracted fields via `client.extraction.documents.fields(documentIds)`.
 
-- `client.extraction.extractFieldsFromMarkdown({ jsonSchema, documentIds, alias?, description? })`
-Extract scalar fields from the markdown of **already full-extracted** documents — no re-upload. `documentIds` are the `document_uid` values of completed full-extraction documents; `jsonSchema` follows the same supported subset as `extractFields`. The response carries a `document_map` mapping each source `document_uid` to a new one — poll the batch with `waitForRequest(requestUid)` and retrieve the values via `documents.scalars(newIds)`. Use `extractMarkdownDocumentIds(submitResponse)` to pull the new ids. Example:
+- `client.extraction.extractFieldsFromMarkdown({ jsonSchema, documentIds | bucketUid, alias?, description? })`
+Extract scalar fields from the markdown of **already full-extracted** documents - no re-upload. Name the documents with exactly one of `documentIds` (the `document_uid` values of completed full-extraction documents) or `bucketUid` (every document the bucket points at: the listed `docUids` of each source, or every full-extraction document of a source added without them); `jsonSchema` follows the same supported subset as `extractFields`. The response carries a `document_map` mapping each source `document_uid` to a new one — poll the batch with `waitForRequest(requestUid)` and retrieve the values via `documents.scalars(newIds)`. Use `extractMarkdownDocumentIds(submitResponse)` to pull the new ids. Example:
 
 ```ts
 await client.extraction.extractFieldsFromMarkdown({
@@ -188,8 +188,11 @@ await client.extraction.extractFieldsFromMarkdown({
     required: ["invoice_number"],
   },
   documentIds: ["<completed-full-extraction-document_uid>"],
+  // or, instead of documentIds: bucketUid: "<bucket_uid>",
 });
 ```
+
+Documents that cannot be used (invalid id, not found, not a full extraction, not completed, not yours) are listed, each with a `reason`, in the response's `skipped` and the rest proceed; if none is usable the call fails with a `400` whose detail carries `{ message, skipped }`.
 
 - `client.extraction.generateSchema({ description })`
 Generate a JSON Schema from a natural-language description — the returned schema is ready to be passed to `extractFields`. Example: `{ description: "Extract invoice number, issue date, and total amount from an invoice" }`.

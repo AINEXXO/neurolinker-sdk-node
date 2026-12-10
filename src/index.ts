@@ -11,6 +11,7 @@ export {
   extractStatus,
   type EnrichmentMode,
   type DocumentUpload,
+  type MarkdownFieldExtractionArgs,
 } from "./extraction/index.js";
 
 // Chunking

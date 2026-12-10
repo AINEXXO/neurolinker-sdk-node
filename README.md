@@ -733,14 +733,23 @@ await recordQuery({ userInput: question }, async (q) => {
 
 **Read the dashboard.**
 
-- `client.evaluation.tracking.tracks.create({ name })` / `.list()` / `.setActive(trackUid, { active })`
-Manage tracks. A disabled track stops accepting traces; its history stays readable.
+- `client.evaluation.tracking.tracks.create({ name, scope? })` / `.list()`
+Create (name 1-200 characters) and list tracks. `scope` is what the track scores: `"queries_and_retrievals"` (default: every query and the searches inside it) or `"retrievals_only"` (only the searches, for systems whose root span is not a question and answer, such as an automation agent).
+
+- `client.evaluation.tracking.tracks.update(trackUid, { active?, scope? })` / `.setActive(trackUid, { active })` / `.setScope(trackUid, { scope })`
+Change a track in one call (`update` needs at least one field). A disabled track stops accepting traces; its history stays readable. A new scope applies to traces evaluated from then on.
 
 - `client.evaluation.tracking.queries(trackUid, { limit })`
 The per-query rows a track has accumulated (input/output, metrics, latency), most recent first.
 
 - `client.evaluation.tracking.query(trackUid, traceId)`
-Drill-down for one query — adds the retrieved contexts, model and token counts.
+Drill-down for one query - adds the retrieved contexts, model and token counts.
+
+- `client.evaluation.tracking.retrievals(trackUid, { limit })`
+The per-search rows a track has accumulated (search type, query, document counts, ranking, metrics, latency), most recent first. `limit` is 1-500 (default 100), as for `queries`.
+
+- `client.evaluation.tracking.retrieval(trackUid, spanId)`
+Drill-down for one search - adds its judged `documents` (`position`, `id`, `score`, `content`, `relevance`).
 
 ```ts
 const res = await client.evaluation.tracking.queries(trackUid);

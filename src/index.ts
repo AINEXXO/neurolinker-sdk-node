@@ -64,7 +64,7 @@ export {
 export { MAX_BUCKET_NAME_LENGTH, type BucketSource } from "./management/index.js";
 
 // Evaluation
-export { type Dataset } from "./evaluation/index.js";
+export { type Dataset, type TrackScope } from "./evaluation/index.js";
 
 // Evaluation tracking — process-level instrumentation (call once at startup)
 export {

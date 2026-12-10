@@ -487,7 +487,7 @@ Poll until terminal status.
 
 Loading embeddings into a vector database needs three pieces: a `CollectionSchema` (the target collection's structure, made of `FieldDef` columns), a `VectorDBConfig` (cluster connection details), and a list of `FieldMapping`s (how to populate the collection columns from the embedded records).
 
-The `source` of a `FieldMapping` references one of three namespaces. The data has two levels:
+The `source` of a `FieldMapping` references one of these namespaces. The data has two levels:
 
 - **Parent chunk** — produced by the chunking step. Carries the full multimodal content of a section of the document (text plus inline figure/table descriptions). Typically what you feed to the LLM at retrieval time.
 - **Embedding items** — derived from the parent, one per modality present in the chunk: a text item with the chunk's text content, one image item per figure (with its description, image bytes, OCR text, legend…), one table item per table (with its content, data, and description). The vector embeddings live on these items.
@@ -498,6 +498,7 @@ For example, a chunk containing 2 figures and 1 table produces 4 items (1 text +
 |---|---|---|
 | `chunk_*` | Per-chunk fields — typically the **context you feed to the LLM** at retrieval time. | `chunk_id`, `chunk_source_file`, `chunk_content` (full chunk, multimodal), `chunk_header_path`, `chunk_pages` |
 | `item_*` | Per-item fields — the row you upsert. | `item_id` (primary key), `item_element_type` (`text` / `image` / `table`) |
+| `meta_*` | Per-document metadata from a markdown field extraction run (`chunking` `metadataRequestUid`), one key per schema field. | `meta_issue_date`, `meta_total_amount` |
 | `<fieldName>` | The dense or sparse vector itself. | `text_dense`, `text_sparse` (the name you picked in `EmbeddingVector`) |
 
 `chunk_*` fields — available on every chunk regardless of which modality items it produced:
@@ -540,7 +541,7 @@ const collection = CollectionSchema.parse({
   ],
 });
 
-// Map each collection field to a source from one of the three namespaces above.
+// Map each collection field to a source from one of the namespaces above.
 const fieldMappings = [
   FieldMapping.parse({ name: "chunk_id", source: "item_id" }),
   FieldMapping.parse({ name: "content", source: "item_content" }),
@@ -563,7 +564,11 @@ const loadJob = await client.vectorStore.jobs.create({
 await client.vectorStore.jobs.wait("<your-bucket-uid>", loadJob.job_uid as string);
 ```
 
-Supported `dtype` values: `text`, `int`, `float`, `bool`, `json`, `dense_vector` (requires `dim`), `sparse_vector`. Supported `distance` for `dense_vector`: `cosine` (default), `dot`, `euclidean`. Do not set `distance` on scalar or `sparse_vector` fields. A collection can have at most one field with `isPrimary=true`.
+Supported `dtype` values: `text`, `int`, `float`, `bool`, `date` (ISO `YYYY-MM-DD`), `array` (list of text), `number_array` (list of numbers), `json`, `dense_vector` (requires `dim`), `sparse_vector`. Supported `distance` for `dense_vector`: `cosine` (default), `dot`, `euclidean`. Do not set `distance` on scalar or `sparse_vector` fields. A collection can have at most one field with `isPrimary=true`.
+
+`nullable: true` (default `false`) lets records leave a scalar field empty, for example a document metadata value the document does not contain. Only non-primary scalar fields can be nullable. Milvus enforces it; schemaless providers ignore it.
+
+A `FieldMapping` can carry an optional scalar `dtype` (`text`, `int`, `float`, `bool`, `date`, `array`, `number_array`, `json`). When set, the load converts each value to it the same way for every provider (dates to `YYYY-MM-DD`, arrays to a list of text, ...); a value that cannot be converted is stored as an empty field, so pair it with a `nullable` collection field. Example: `FieldMapping.parse({ name: "issue_date", source: "meta_issue_date", dtype: "date" })`.
 
 Provider-specific settings live in two places:
 

@@ -3,10 +3,12 @@ import {
   CollectionSchema,
   FieldDef,
   FieldMapping,
+  ScalarDType,
   VectorDBConfig,
 } from "../../src/index.js";
 import {
   toCollectionSchemaPayload,
+  toFieldDefPayload,
   toFieldMappingPayload,
   toVectorDBConfigPayload,
 } from "../../src/vectorStore/models.js";
@@ -156,5 +158,48 @@ describe("vector_store Zod validation", () => {
   it("toFieldMappingPayload preserves shape", () => {
     const parsed = FieldMapping.parse({ name: "chunk_id", source: "item_id" });
     expect(toFieldMappingPayload(parsed)).toEqual({ name: "chunk_id", source: "item_id" });
+  });
+
+  it.each(["date", "array", "number_array"] as const)("FieldDef accepts the %s dtype", (dtype) => {
+    expect(FieldDef.parse({ name: "f", dtype }).dtype).toBe(dtype);
+  });
+
+  it("FieldDef nullable defaults to false and is sent only when true", () => {
+    const plain = FieldDef.parse({ name: "meta_year", dtype: "int" });
+    expect(plain.nullable).toBe(false);
+    expect(toFieldDefPayload(plain)).not.toHaveProperty("nullable");
+
+    const nullable = FieldDef.parse({ name: "meta_date", dtype: "date", nullable: true });
+    expect(toFieldDefPayload(nullable)).toEqual({
+      name: "meta_date",
+      dtype: "date",
+      is_primary: false,
+      nullable: true,
+      options: {},
+    });
+  });
+
+  it("FieldDef rejects nullable on vector and primary fields", () => {
+    for (const field of [
+      { name: "v", dtype: "dense_vector", dim: 8, nullable: true },
+      { name: "s", dtype: "sparse_vector", nullable: true },
+      { name: "id", dtype: "text", isPrimary: true, nullable: true },
+    ] as const) {
+      const res = FieldDef.safeParse(field);
+      expect(res.success).toBe(false);
+      expect(res.error?.issues[0].message).toBe(
+        `Field '${field.name}': only non-primary scalar fields can be nullable`,
+      );
+    }
+  });
+
+  it("FieldMapping dtype accepts scalar dtypes only and is sent when set", () => {
+    for (const dtype of ScalarDType.options) {
+      const parsed = FieldMapping.parse({ name: "n", source: "meta_x", dtype });
+      expect(toFieldMappingPayload(parsed)).toEqual({ name: "n", source: "meta_x", dtype });
+    }
+    for (const dtype of ["dense_vector", "sparse_vector", "string"]) {
+      expect(FieldMapping.safeParse({ name: "n", source: "meta_x", dtype }).success).toBe(false);
+    }
   });
 });

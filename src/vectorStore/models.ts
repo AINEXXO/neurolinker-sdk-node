@@ -1,15 +1,26 @@
 import { z } from "zod";
 
-export const DType = z.enum([
+/**
+ * Abstract scalar dtypes: `date` is an ISO `YYYY-MM-DD` date, `array` a list
+ * of text, `number_array` a list of numbers.
+ */
+export const ScalarDType = z.enum([
   "text",
   "int",
   "float",
   "bool",
+  "date",
+  "array",
+  "number_array",
   "json",
-  "dense_vector",
-  "sparse_vector",
 ]);
+export type ScalarDType = z.infer<typeof ScalarDType>;
+
+/** Abstract field dtypes: the scalar ones plus the two vector kinds. */
+export const DType = z.enum([...ScalarDType.options, "dense_vector", "sparse_vector"]);
 export type DType = z.infer<typeof DType>;
+
+const VECTOR_DTYPES: ReadonlySet<DType> = new Set(["dense_vector", "sparse_vector"]);
 
 export const Distance = z.enum(["cosine", "dot", "euclidean"]);
 export type Distance = z.infer<typeof Distance>;
@@ -21,10 +32,20 @@ export const FieldDef = z
     dim: z.number().int().min(1).optional(),
     distance: Distance.optional(),
     isPrimary: z.boolean().default(false),
+    /** Scalar, non-primary fields only: records may leave the field empty
+     * (e.g. a document metadata value the document does not contain). */
+    nullable: z.boolean().default(false),
     options: z.record(z.unknown()).default({}),
   })
   .strict()
   .superRefine((field, ctx) => {
+    if (field.nullable && (VECTOR_DTYPES.has(field.dtype) || field.isPrimary)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["nullable"],
+        message: `Field '${field.name}': only non-primary scalar fields can be nullable`,
+      });
+    }
     if (field.distance !== undefined && field.dtype !== "dense_vector") {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
@@ -76,6 +97,11 @@ export const FieldMapping = z
   .object({
     name: z.string().min(1, "must be a non-empty string"),
     source: z.string().min(1, "must be a non-empty string"),
+    /** Optional scalar dtype of the target field. When set, values are
+     * converted to it the same way for every provider (dates to YYYY-MM-DD,
+     * arrays to a list of text, ...); a value that cannot be converted is
+     * stored as an empty field. */
+    dtype: ScalarDType.optional(),
   })
   .strict();
 
@@ -97,6 +123,7 @@ export function toFieldDefPayload(f: z.infer<typeof FieldDef>): Record<string, u
     out.distance = f.distance;
   }
   if (f.dim !== undefined) out.dim = f.dim;
+  if (f.nullable) out.nullable = true;
   return out;
 }
 
@@ -125,5 +152,7 @@ export function toVectorDBConfigPayload(
 export function toFieldMappingPayload(
   parsed: z.infer<typeof FieldMapping>,
 ): Record<string, unknown> {
-  return { name: parsed.name, source: parsed.source };
+  const out: Record<string, unknown> = { name: parsed.name, source: parsed.source };
+  if (parsed.dtype !== undefined) out.dtype = parsed.dtype;
+  return out;
 }

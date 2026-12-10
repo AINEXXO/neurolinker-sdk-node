@@ -52,6 +52,7 @@ export {
   DType,
   FieldDef,
   FieldMapping,
+  ScalarDType,
   VectorDBConfig,
   type CollectionSchemaInput,
   type FieldDefInput,

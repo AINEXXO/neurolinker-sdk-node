@@ -2,7 +2,12 @@ import { NeuroLinkerConfigError } from "../errors.js";
 import { buildUrl, fetchJson } from "../http.js";
 import { waitForTerminalStatus } from "../polling.js";
 import { parseListOrThrow } from "../validation.js";
-import { Content, contentToPayload, type ContentInput } from "./models.js";
+import {
+  Content,
+  contentToPayload,
+  duplicateFieldNames,
+  type ContentInput,
+} from "./models.js";
 
 const TERMINAL_STATES = new Set(["completed", "failed"]);
 
@@ -24,6 +29,12 @@ export class JobsResource {
     }
 
     const parsed = parseListOrThrow(Content, args.embeddings, "embeddings");
+    const duplicates = duplicateFieldNames(parsed);
+    if (duplicates.length > 0) {
+      throw new NeuroLinkerConfigError(
+        `Invalid embeddings: duplicate fieldName values are not allowed: ${duplicates.join(", ")}`,
+      );
+    }
     const payload: Record<string, unknown> = {
       bucket_uid: args.bucketUid,
       embeddings: parsed.map(contentToPayload),

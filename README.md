@@ -451,8 +451,10 @@ await client.embedding.jobs.create({
 ```
 
 Conventions worth knowing:
-- `fieldName` cannot start with `item_` or `chunk_` — those prefixes are reserved for internal fields. The name you pick is what you reference later as `source` in a `FieldMapping` when loading into a vector store, so keep it stable across runs of the same project.
-- `Content.vectors` is the inner list of vectors to compute for that content block.
+- `fieldName` cannot start with `item_`, `chunk_` or `meta_` - those prefixes are reserved for the record's own fields and document metadata - and must be unique across the whole request. The name you pick is what you reference later as `source` in a `FieldMapping` when loading into a vector store, so keep it stable across runs of the same project.
+- `Content.inputs` needs at least one field; `Content.vectors` is the inner list of vectors to compute for that content block.
+- `batchSize` (optional, positive integer) sets how many inputs go in one call to the embedding provider; the server default is 96, which fits the per-request limit of most providers.
+- Any other key on an `EmbeddingVector` is passed unchanged to the provider as a model parameter, for example `dimensions: 512` for `text-embedding-3-*` or `input_type: "document"` for Voyage. Write these keys as the provider names them (usually snake_case); the typed options above must use their camelCase names.
 - Internal Ainexxo models use `modelName: "ainexxo-..."` and omit `apiKey`.
 - External LiteLLM models use the LiteLLM `modelName` as-is and carry their own `apiKey` directly on each `EmbeddingVector`. See the [LiteLLM supported embedding models](https://docs.litellm.ai/docs/embedding/supported_embedding) for valid model names.
 

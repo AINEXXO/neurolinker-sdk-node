@@ -38,3 +38,36 @@ describe("e2e management — buckets CRUD", () => {
     }
   });
 });
+
+describe("e2e management - bucket rename and document removal", () => {
+  it.skipIf(!TOKEN)("renames a bucket and removes a document link (no-op on an empty bucket)", async () => {
+    const client = NeuroLinker.fromEnv();
+    let bucketUid: string | undefined;
+
+    try {
+      const created = await client.management.buckets.create({ name: uniqueName("sdk-e2e-rename") });
+      bucketUid = (created as Record<string, unknown>).bucket_uid as string;
+
+      const newName = uniqueName("sdk-e2e-renamed");
+      const renamed = await client.management.buckets.rename(bucketUid, { name: newName });
+      expect((renamed as any).bucket_uid).toBe(bucketUid);
+      expect((renamed as any).name).toBe(newName);
+      const got = await client.management.buckets.get(bucketUid);
+      expect((got as any).name).toBe(newName);
+
+      // A request the bucket does not hold: the API accepts the body and
+      // changes nothing (204), so this checks the DELETE-with-body contract.
+      const removed = await client.management.buckets.removeDocument(bucketUid, {
+        requestUid: randomUUID(),
+        docUid: randomUUID(),
+      });
+      expect(removed).toBeUndefined();
+      const after = await client.management.buckets.get(bucketUid);
+      expect((after as any).sources ?? []).toEqual([]);
+    } finally {
+      if (bucketUid) {
+        await client.management.buckets.delete(bucketUid);
+      }
+    }
+  });
+});

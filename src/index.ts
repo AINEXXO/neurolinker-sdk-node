@@ -61,7 +61,7 @@ export {
 } from "./vectorStore/index.js";
 
 // Management
-export { type BucketSource } from "./management/index.js";
+export { MAX_BUCKET_NAME_LENGTH, type BucketSource } from "./management/index.js";
 
 // Evaluation
 export { type Dataset } from "./evaluation/index.js";

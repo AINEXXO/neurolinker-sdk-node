@@ -252,10 +252,13 @@ Some retrieval methods accept an optional filter to keep only specific kinds of 
 
 ## Management
 
-CRUD for **buckets**, the persistent containers that hold extracted documents for chunking, embedding, and vector-store jobs. Those modules always read from a `bucket_uid`, never from raw extraction request UIDs — create a bucket once, attach extraction outputs to it with `buckets.addSources`, and reuse it across runs.
+CRUD for **buckets**, the persistent containers that hold extracted documents for chunking, embedding, and vector-store jobs. Those modules always read from a `bucket_uid`, never from raw extraction request UIDs - create a bucket once, attach extraction outputs to it with `buckets.addSources`, and reuse it across runs.
 
 - `client.management.buckets.create({ name: "my-bucket" })`
-Create a new bucket.
+Create a new bucket. The name must be 1-200 characters, not blank, without control characters.
+
+- `client.management.buckets.rename(bucketUid, { name: "new-name" })`
+Rename a bucket (same name rules). Returns `{ bucket_uid, name }`.
 
 - `client.management.buckets.list()`
 List all buckets owned by the API key.
@@ -267,7 +270,10 @@ Retrieve a single bucket.
 Delete a bucket.
 
 - `client.management.buckets.addSources(bucketUid, { sources: [{ requestUid: "...", docUids: [...] }, ...] })`
-Attach extraction request UIDs (and optionally specific document UIDs) to a bucket. After this call the bucket is a valid input for chunking / embedding / vector-store jobs. Returns `void`.
+Attach extraction request UIDs (and optionally specific document UIDs) to a bucket. After this call the bucket is a valid input for chunking / embedding / vector-store jobs. `requestUid` and `docUids` must be UUIDs. Sources of the same `requestUid` are merged into one. Returns `void`.
+
+- `client.management.buckets.removeDocument(bucketUid, { requestUid, docUid })`
+Unlink one document from a bucket; the extraction itself is kept. A source left with no document is dropped, and removing a document the bucket does not hold changes nothing. Returns `void`. If the document's source was added without `docUids` and its extraction has not registered every document yet, the call fails with `NeuroLinkerAPIError` status `409`: retry once the extraction has finished.
 
 ## Chunking
 

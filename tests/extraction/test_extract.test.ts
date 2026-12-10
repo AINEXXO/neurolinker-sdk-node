@@ -21,7 +21,7 @@ function makeClient(): NeuroLinker {
 
 describe("extraction.extract — mocks", () => {
   it("URLs mode: includes alias, description and enrichment_mode in multipart form", async () => {
-    let captured: { url?: string; body?: string } = {};
+    const captured: { url?: string; body?: string } = {};
     server.use(
       http.post(`${BASE_URL}/v1/extract`, async ({ request }) => {
         captured.url = request.url;

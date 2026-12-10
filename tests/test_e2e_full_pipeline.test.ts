@@ -79,27 +79,30 @@ describe("e2e full pipeline — extraction → bucket → chunking → embedding
         // 1) Bucket — create then link the extraction request
         // -----------------------------------------------------------------
         const created = await client.management.buckets.create({ name: bucketName });
-        bucketUid = (created as Record<string, unknown>).bucket_uid as string;
-        expect(typeof bucketUid).toBe("string");
-        expect(bucketUid.length).toBeGreaterThan(0);
+        // A const keeps the narrowed `string` type inside the polling closures;
+        // `bucketUid` stays the outer handle for cleanup.
+        const bucket = (created as Record<string, unknown>).bucket_uid as string;
+        bucketUid = bucket;
+        expect(typeof bucket).toBe("string");
+        expect(bucket.length).toBeGreaterThan(0);
 
-        await client.management.buckets.addSources(bucketUid, {
+        await client.management.buckets.addSources(bucket, {
           sources: [{ requestUid, docUids }],
         });
-        console.log(`[full e2e] bucket ${bucketUid} created + sources attached`);
+        console.log(`[full e2e] bucket ${bucket} created + sources attached`);
 
         // -----------------------------------------------------------------
         // 2) Chunking — strict completed
         // -----------------------------------------------------------------
         const chunkSubmit = await client.chunking.jobs.create({
-          bucketUid,
+          bucketUid: bucket,
           chunking: { method: "section_greedy", tMin: 100, tMax: 512 },
         });
         const chunkJobUid = (chunkSubmit as Record<string, unknown>).job_uid as string;
         expect(typeof chunkJobUid).toBe("string");
 
         const chunkFinal = await waitForTerminalStatus<Record<string, unknown>>({
-          fetchStatus: () => client.chunking.jobs.get(bucketUid, chunkJobUid),
+          fetchStatus: () => client.chunking.jobs.get(bucket, chunkJobUid),
           extractStatus: (r) => {
             const s = (r as Record<string, unknown>).status;
             return typeof s === "string" ? s : undefined;
@@ -132,14 +135,14 @@ describe("e2e full pipeline — extraction → bucket → chunking → embedding
         ];
 
         const embedSubmit = await client.embedding.jobs.create({
-          bucketUid,
+          bucketUid: bucket,
           embeddings,
         });
         const embedJobUid = (embedSubmit as Record<string, unknown>).job_uid as string;
         expect(typeof embedJobUid).toBe("string");
 
         const embedFinal = await waitForTerminalStatus<Record<string, unknown>>({
-          fetchStatus: () => client.embedding.jobs.get(bucketUid, embedJobUid),
+          fetchStatus: () => client.embedding.jobs.get(bucket, embedJobUid),
           extractStatus: (r) => {
             const s = (r as Record<string, unknown>).status;
             return typeof s === "string" ? s : undefined;
@@ -179,7 +182,7 @@ describe("e2e full pipeline — extraction → bucket → chunking → embedding
           { name: "text_dense", source: "text_dense_e2e" },
         ];
         const loadSubmit = await client.vectorStore.jobs.create({
-          bucketUid,
+          bucketUid: bucket,
           collectionName: COLLECTION_NAME,
           fieldMappings,
           vectorDbConfig: vdb,
@@ -188,7 +191,7 @@ describe("e2e full pipeline — extraction → bucket → chunking → embedding
         expect(typeof loadJobUid).toBe("string");
 
         const loadFinal = await waitForTerminalStatus<Record<string, unknown>>({
-          fetchStatus: () => client.vectorStore.jobs.get(bucketUid, loadJobUid),
+          fetchStatus: () => client.vectorStore.jobs.get(bucket, loadJobUid),
           extractStatus: (r) => {
             const s = (r as Record<string, unknown>).status;
             return typeof s === "string" ? s : undefined;

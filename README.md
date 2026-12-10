@@ -125,7 +125,7 @@ The SDK groups the API into six modules reachable as attributes on the client:
 | Module | Purpose |
 |---|---|
 | `extraction` | PDF extraction — full and field-based |
-| `management` | Bucket CRUD |
+| `management` | Bucket CRUD and saved third-party keys |
 | `chunking` | Chunking jobs |
 | `embedding` | Embedding jobs |
 | `vectorStore` | Vector-store collections and load jobs |
@@ -143,8 +143,8 @@ PDF processing — full extraction or schema-based field extraction. The two pip
 
 Both reserve credits at submit time on a per-page basis (see the platform documentation for pricing).
 
-- `client.extraction.extract({ documents?, urls?, alias?, description?, enrichmentMode? })`
-Submit a full-extraction job. Provide **either** `documents: [{ filename: "file.pdf", content: <Buffer> }]` (local PDF) **or** `urls: ["https://..."]` (PDF URLs). The two are mutually exclusive — exactly one is required. Optional `enrichmentMode` is `"base"` (Picture/Table get description only) or `"turbo"` (description + `extracted_text` + `legend` with neighbouring-page context). Omit to use the backend default.
+- `client.extraction.extract({ documents?, urls?, alias?, description?, enrichmentMode?, tableReread? })`
+Submit a full-extraction job. Provide **either** `documents: [{ filename: "file.pdf", content: <Buffer> }]` (local PDF) **or** `urls: ["https://..."]` (PDF URLs). The two are mutually exclusive - exactly one is required. Optional `enrichmentMode` is `"base"` (Picture/Table get description only) or `"turbo"` (description + `extracted_text` + `legend` with neighbouring-page context). Omit to use the backend default. Optional `tableReread` (server default `true`) re-reads every page that has a table or a chart with a large vision model and keeps its reading of those tables and chart data: more accurate, slower (one extra model call per such page) and more costly. `false` keeps the layout model's reading.
 
 - `client.extraction.extractFields({ jsonSchema, documents?, urls?, alias?, description? })`
 Submit a field-extraction job. `jsonSchema` is required and must follow JSON Schema Draft 7 (supported subset). Provide **either** `documents: [{ filename: "file.pdf", content: <Buffer> }]` (local PDFs) **or** `urls: ["https://..."]` (PDF URLs). Same XOR rule as `extract`. Example:
@@ -177,8 +177,8 @@ await client.extraction.extractFields({
 
 After completion, retrieve the extracted fields via `client.extraction.documents.fields(documentIds)`.
 
-- `client.extraction.extractFieldsFromMarkdown({ jsonSchema, documentIds, alias?, description? })`
-Extract scalar fields from the markdown of **already full-extracted** documents — no re-upload. `documentIds` are the `document_uid` values of completed full-extraction documents; `jsonSchema` follows the same supported subset as `extractFields`. The response carries a `document_map` mapping each source `document_uid` to a new one — poll the batch with `waitForRequest(requestUid)` and retrieve the values via `documents.scalars(newIds)`. Use `extractMarkdownDocumentIds(submitResponse)` to pull the new ids. Example:
+- `client.extraction.extractFieldsFromMarkdown({ jsonSchema, documentIds | bucketUid, alias?, description? })`
+Extract scalar fields from the markdown of **already full-extracted** documents - no re-upload. Name the documents with exactly one of `documentIds` (the `document_uid` values of completed full-extraction documents) or `bucketUid` (every document the bucket points at: the listed `docUids` of each source, or every full-extraction document of a source added without them); `jsonSchema` follows the same supported subset as `extractFields`. The response carries a `document_map` mapping each source `document_uid` to a new one - poll the batch with `waitForRequest(requestUid)` and retrieve the values via `documents.scalars(newIds)`. Use `extractMarkdownDocumentIds(submitResponse)` to pull the new ids. Example:
 
 ```ts
 await client.extraction.extractFieldsFromMarkdown({
@@ -188,8 +188,11 @@ await client.extraction.extractFieldsFromMarkdown({
     required: ["invoice_number"],
   },
   documentIds: ["<completed-full-extraction-document_uid>"],
+  // or, instead of documentIds: bucketUid: "<bucket_uid>",
 });
 ```
+
+Documents that cannot be used (invalid id, not found, not a full extraction, not completed, not yours) are listed, each with a `reason`, in the response's `skipped` and the rest proceed; if none is usable the call fails with a `400` whose detail carries `{ message, skipped }`.
 
 - `client.extraction.generateSchema({ description })`
 Generate a JSON Schema from a natural-language description — the returned schema is ready to be passed to `extractFields`. Example: `{ description: "Extract invoice number, issue date, and total amount from an invoice" }`.
@@ -204,7 +207,7 @@ Check the status of an extraction request by request UID.
 Check the status of a single document by document UID.
 
 - `client.extraction.waitForRequest(requestUid, { timeoutS?, pollIntervalS?, pollMaxIntervalS? })`
-Polling helper that waits for terminal status (`completed`, `failed`, `pending`), handling transient `404` during early processing. Per-call overrides for timeout / poll cadence.
+Polling helper that waits for a terminal overall status, handling transient `404` during early processing. Terminal statuses: `completed` (every document completed), `failed` (every document failed) and `partial` (some completed, some failed); the request is `processing` until then. `partial` is not a success: check `status` and each `documents[].status` on the result. Per-call overrides for timeout / poll cadence.
 
 - `client.extraction.documents.markdown(documentIds, { contentTypes? })`
 Retrieve markdown payloads for the given document IDs. `contentTypes` accepts `ContentType` enum values or strings.
@@ -249,10 +252,13 @@ Some retrieval methods accept an optional filter to keep only specific kinds of 
 
 ## Management
 
-CRUD for **buckets**, the persistent containers that hold extracted documents for chunking, embedding, and vector-store jobs. Those modules always read from a `bucket_uid`, never from raw extraction request UIDs — create a bucket once, attach extraction outputs to it with `buckets.addSources`, and reuse it across runs.
+CRUD for **buckets**, the persistent containers that hold extracted documents for chunking, embedding, and vector-store jobs, plus the saved third-party keys. Those modules always read from a `bucket_uid`, never from raw extraction request UIDs - create a bucket once, attach extraction outputs to it with `buckets.addSources`, and reuse it across runs.
 
 - `client.management.buckets.create({ name: "my-bucket" })`
-Create a new bucket.
+Create a new bucket. The name must be 1-200 characters, not blank, without control characters.
+
+- `client.management.buckets.rename(bucketUid, { name: "new-name" })`
+Rename a bucket (same name rules). Returns `{ bucket_uid, name }`.
 
 - `client.management.buckets.list()`
 List all buckets owned by the API key.
@@ -264,74 +270,100 @@ Retrieve a single bucket.
 Delete a bucket.
 
 - `client.management.buckets.addSources(bucketUid, { sources: [{ requestUid: "...", docUids: [...] }, ...] })`
-Attach extraction request UIDs (and optionally specific document UIDs) to a bucket. After this call the bucket is a valid input for chunking / embedding / vector-store jobs. Returns `void`.
+Attach extraction request UIDs (and optionally specific document UIDs) to a bucket. After this call the bucket is a valid input for chunking / embedding / vector-store jobs. `requestUid` and `docUids` must be UUIDs. Sources of the same `requestUid` are merged into one. Returns `void`.
+
+- `client.management.buckets.removeDocument(bucketUid, { requestUid, docUid })`
+Unlink one document from a bucket; the extraction itself is kept. A source left with no document is dropped, and removing a document the bucket does not hold changes nothing. Returns `void`. If the document's source was added without `docUids` and its extraction has not registered every document yet, the call fails with `NeuroLinkerAPIError` status `409`: retry once the extraction has finished.
+
+- `client.management.externalKeys.list()`
+List the third-party keys NeuroLinker saved for you when you passed them on a job (vector DB keys, embedding provider keys): `{ keys: [{ name, kind, service, vector_field, created_at, updated_at }] }`, where `kind` is `"vector_db"` or `"embedding"`. Key values are never returned.
+
+- `client.management.externalKeys.delete(name)`
+Delete a saved key (and every version of it) by its `name` from `list()`. Idempotent: deleting a key that is already gone also succeeds. A run still waiting to use the key fails with a message that it was deleted.
 
 ## Chunking
 
 Chunking jobs over a bucket.
 
 - `client.chunking.jobs.create({ bucketUid, chunking })`
-Submit a chunking job. Pass a config matching one of the three chunking schemas — `SectionGreedyConfig`, `MdHeaderLevelConfig`, or `BlockWindowConfig` — described below.
+Submit a chunking job. Pass a config for one of the five methods (`recursive`, `fixed_size`, `sentence`, `markdown_header`, `by_title`), described below. The config is validated before the request is sent; an invalid one throws `NeuroLinkerConfigError`.
 
 - `client.chunking.jobs.get(bucketUid, jobUid)`
-Retrieve the current state of a chunking job.
+Retrieve the current state of a chunking job. `failed_files` lists the markdown files that could not be read or split (`file_name`, `source_path`, `error`): on `completed` the other files were chunked; on `failed` every file is listed there or `error` explains why. A bucket without markdown, or where every file fails, ends `failed`.
 
 - `client.chunking.jobs.wait(bucketUid, jobUid, { timeoutS?, pollIntervalS?, pollMaxIntervalS? })`
-Poll until terminal status, with the same overrides as `waitForRequest`.
+Poll until the job is `completed` or `failed`, with the same overrides as `waitForRequest`.
 
 - `client.chunking.analyze(bucketUid)`
-Run statistical analysis on a bucket **after a chunking job has completed** — returns chunk-size distribution and a base64-encoded plot built from the existing output. Useful for inspecting the result of a chunking pass and deciding whether to re-run with adjusted parameters.
+Run statistical analysis on a bucket **after a chunking job has completed** - returns chunk-size distribution and a base64-encoded plot built from the existing output. Useful for inspecting the result of a chunking pass and deciding whether to re-run with adjusted parameters.
 
 - `client.chunking.results(bucketUid)`
 Fetch the chunking output files for a bucket. Returns a `Record<string, Buffer>`. File content transits directly between the client and storage, not through the API server.
 
 ### Choosing a chunking strategy
 
-Three strategies are available — pick based on your document structure:
+Five strategies are available. Pick based on your documents and queries:
 
-| Strategy | Best for | What it does |
-|---|---|---|
-| `SectionGreedyConfig` | Well-structured documents (papers, reports, manuals). **Recommended default.** | Respects natural section boundaries and packs each chunk to a token budget (`tMin`–`tMax`) |
-| `MdHeaderLevelConfig` | FAQ-style or hierarchical knowledge bases where chunks should map 1:1 to headings | Splits at heading boundaries up to `chunkAtLevel` |
-| `BlockWindowConfig` | Unstructured or continuous text (transcripts, plain narratives) where natural boundaries don't help | Sliding window over blocks with configurable overlap |
+| `method` (schema) | Best for | What it does | Method options |
+|---|---|---|---|
+| `recursive` (`RecursiveConfig`) | Most documents. **General-purpose default.** | Splits on the largest natural boundary that fits (paragraph, line, sentence, word) and packs the pieces up to `chunkSize` tokens, with `chunkOverlap` tokens repeated between chunks | `chunkSize`, `chunkOverlap` |
+| `fixed_size` (`FixedSizeConfig`) | Uniform chunk sizes, benchmarking, unstructured text | Windows of exactly `chunkSize` tokens with `chunkOverlap` tokens of overlap, cut anywhere in the text | `chunkSize`, `chunkOverlap` |
+| `sentence` (`SentenceConfig`) | Prose, Q&A, legal and narrative text where a cut sentence loses meaning | Packs whole sentences up to `chunkSize` tokens, with whole-sentence overlap | `chunkSize`, `chunkOverlap` |
+| `markdown_header` (`MarkdownHeaderConfig`) | FAQ-style or hierarchical knowledge bases where chunks should map 1:1 to headings | One chunk per section at `headingLevel`; deeper sections stay with their parent, oversized sections are split to fit `chunkSize` | `headingLevel`, `chunkSize` |
+| `by_title` (`ByTitleConfig`) | Well-structured documents (manuals, reports, papers) | A new chunk at every heading; short sections are combined while the chunk is below `minChunkSize` and the result fits `chunkSize` | `chunkSize`, `minChunkSize` |
 
-Example configurations:
+In every strategy figures and tables are kept whole (a figure or table larger than `chunkSize` becomes its own chunk).
+
+Every method also takes `tokenizer`, `parseFigures`, `parseTables`, `parseHeaders`, `parseFooters` and `metadataRequestUid`. An option that does not belong to the chosen method is rejected.
+
+Example configurations (plain objects work too; the schemas give the same validation up front):
 
 ```ts
 import {
-  BlockWindowConfig,
-  MdHeaderLevelConfig,
-  SectionGreedyConfig,
+  ByTitleConfig,
+  FixedSizeConfig,
+  MarkdownHeaderConfig,
+  RecursiveConfig,
+  SentenceConfig,
 } from "neurolinker-sdk";
 
-// (1) Structure-aware: respects natural sections, packs each chunk to a token budget.
-SectionGreedyConfig.parse({
-  method: "section_greedy",
-  tMin: 200,
-  tMax: 1500,                               // token budget per chunk
-  modelName: "Alibaba-NLP/gte-large-en-v1.5", // tokenizer used for the budget
+// (1) General-purpose default.
+RecursiveConfig.parse({
+  method: "recursive",
+  chunkSize: 512,                                       // tokens
+  chunkOverlap: 64,
+  tokenizer: { provider: "huggingface", name: "BAAI/bge-m3" },
   parseFigures: true,
   parseTables: true,
   parseHeaders: true,
   parseFooters: false,
 });
 
-// (2) Markdown-header-aware: splits at headings up to a given level.
-MdHeaderLevelConfig.parse({
-  method: "md_header_level",
-  chunkAtLevel: 2,
+// (2) Exact token windows, measured with the OpenAI tokenizer.
+FixedSizeConfig.parse({
+  method: "fixed_size",
+  chunkSize: 400,
+  chunkOverlap: 40,
+  tokenizer: { provider: "tiktoken", name: "cl100k_base" },
 });
 
-// (3) Sliding window over blocks with configurable overlap.
-BlockWindowConfig.parse({
-  method: "block_window",
-  tMax: 1000,
-  overlapBlocks: 2,
-  overlapMode: "within_budget", // or "extra_budget"
-});
+// (3) Whole sentences only.
+SentenceConfig.parse({ method: "sentence", chunkSize: 384, chunkOverlap: 48 });
+
+// (4) One chunk per "##" section.
+MarkdownHeaderConfig.parse({ method: "markdown_header", headingLevel: 2, chunkSize: 1024 });
+
+// (5) A chunk per section, combining sections shorter than 128 tokens.
+ByTitleConfig.parse({ method: "by_title", chunkSize: 1024, minChunkSize: 128 });
 ```
 
-`modelName` (available on all three methods) is the Hugging Face Hub repository id (`org/model`) of the tokenizer used to measure the token budget.
+Defaults when an option is omitted (applied by the server): `chunkSize` 512, `chunkOverlap` 64, `minChunkSize` 128, `headingLevel` 2, `parseFigures` / `parseTables` / `parseHeaders` true, `parseFooters` false. With a custom `chunkSize`, an omitted `chunkOverlap` defaults to `chunkSize / 8` and an omitted `minChunkSize` to `chunkSize / 4` (rounded down, capped at the defaults above). `chunkSize` is an integer from 16 to 8192; `chunkOverlap` and `minChunkSize` must be >= 0 and below the chunk size (the given `chunkSize`, or 512 when omitted); `headingLevel` is 1 to 6 (1 = `#`).
+
+`tokenizer` measures `chunkSize` and overlap; match it to the embedding model you will use. `provider: "huggingface"` (the default provider) takes a Hugging Face Hub repository id (`org/model`); `provider: "tiktoken"` takes an OpenAI encoding, `cl100k_base` (`text-embedding-3-*`, `text-embedding-ada-002`) or `o200k_base`. Without `tokenizer` the server uses huggingface `BAAI/bge-m3`, the tokenizer of `ainexxo-bge-m3`. A Hugging Face repository that is missing, private or gated is rejected when the job is submitted.
+
+`metadataRequestUid` names a markdown field extraction run on the bucket (see `extractFieldsFromMarkdown`). It is recorded with the chunks, and the vector load joins its per-document fields on every record as `meta_<field>`.
+
+> Breaking change in 0.3.0: the old methods `section_greedy`, `md_header_level` and `block_window` and their options (`modelName`, `tMin`, `tMax`, `chunkAtLevel`, `overlapBlocks`, `overlapMode`) are removed; the API no longer accepts them. `SectionGreedyConfig`, `MdHeaderLevelConfig` and `BlockWindowConfig` are replaced by the five schemas above.
 
 ## Embedding
 
@@ -434,8 +466,10 @@ await client.embedding.jobs.create({
 ```
 
 Conventions worth knowing:
-- `fieldName` cannot start with `item_` or `chunk_` — those prefixes are reserved for internal fields. The name you pick is what you reference later as `source` in a `FieldMapping` when loading into a vector store, so keep it stable across runs of the same project.
-- `Content.vectors` is the inner list of vectors to compute for that content block.
+- `fieldName` cannot start with `item_`, `chunk_` or `meta_` - those prefixes are reserved for the record's own fields and document metadata - and must be unique across the whole request. The name you pick is what you reference later as `source` in a `FieldMapping` when loading into a vector store, so keep it stable across runs of the same project.
+- `Content.inputs` needs at least one field; `Content.vectors` is the inner list of vectors to compute for that content block.
+- `batchSize` (optional, positive integer) sets how many inputs go in one call to the embedding provider; the server default is 96, which fits the per-request limit of most providers.
+- Any other key on an `EmbeddingVector` is passed unchanged to the provider as a model parameter, for example `dimensions: 512` for `text-embedding-3-*` or `input_type: "document"` for Voyage. Write these keys as the provider names them (usually snake_case); the typed options above must use their camelCase names.
 - Internal Ainexxo models use `modelName: "ainexxo-..."` and omit `apiKey`.
 - External LiteLLM models use the LiteLLM `modelName` as-is and carry their own `apiKey` directly on each `EmbeddingVector`. See the [LiteLLM supported embedding models](https://docs.litellm.ai/docs/embedding/supported_embedding) for valid model names.
 
@@ -465,7 +499,7 @@ Poll until terminal status.
 
 Loading embeddings into a vector database needs three pieces: a `CollectionSchema` (the target collection's structure, made of `FieldDef` columns), a `VectorDBConfig` (cluster connection details), and a list of `FieldMapping`s (how to populate the collection columns from the embedded records).
 
-The `source` of a `FieldMapping` references one of three namespaces. The data has two levels:
+The `source` of a `FieldMapping` references one of these namespaces. The data has two levels:
 
 - **Parent chunk** — produced by the chunking step. Carries the full multimodal content of a section of the document (text plus inline figure/table descriptions). Typically what you feed to the LLM at retrieval time.
 - **Embedding items** — derived from the parent, one per modality present in the chunk: a text item with the chunk's text content, one image item per figure (with its description, image bytes, OCR text, legend…), one table item per table (with its content, data, and description). The vector embeddings live on these items.
@@ -476,6 +510,7 @@ For example, a chunk containing 2 figures and 1 table produces 4 items (1 text +
 |---|---|---|
 | `chunk_*` | Per-chunk fields — typically the **context you feed to the LLM** at retrieval time. | `chunk_id`, `chunk_source_file`, `chunk_content` (full chunk, multimodal), `chunk_header_path`, `chunk_pages` |
 | `item_*` | Per-item fields — the row you upsert. | `item_id` (primary key), `item_element_type` (`text` / `image` / `table`) |
+| `meta_*` | Per-document metadata from a markdown field extraction run (`chunking` `metadataRequestUid`), one key per schema field. | `meta_issue_date`, `meta_total_amount` |
 | `<fieldName>` | The dense or sparse vector itself. | `text_dense`, `text_sparse` (the name you picked in `EmbeddingVector`) |
 
 `chunk_*` fields — available on every chunk regardless of which modality items it produced:
@@ -518,7 +553,7 @@ const collection = CollectionSchema.parse({
   ],
 });
 
-// Map each collection field to a source from one of the three namespaces above.
+// Map each collection field to a source from one of the namespaces above.
 const fieldMappings = [
   FieldMapping.parse({ name: "chunk_id", source: "item_id" }),
   FieldMapping.parse({ name: "content", source: "item_content" }),
@@ -541,7 +576,11 @@ const loadJob = await client.vectorStore.jobs.create({
 await client.vectorStore.jobs.wait("<your-bucket-uid>", loadJob.job_uid as string);
 ```
 
-Supported `dtype` values: `text`, `int`, `float`, `bool`, `json`, `dense_vector` (requires `dim`), `sparse_vector`. Supported `distance` for `dense_vector`: `cosine` (default), `dot`, `euclidean`. Do not set `distance` on scalar or `sparse_vector` fields. A collection can have at most one field with `isPrimary=true`.
+Supported `dtype` values: `text`, `int`, `float`, `bool`, `date` (ISO `YYYY-MM-DD`), `array` (list of text), `number_array` (list of numbers), `json`, `dense_vector` (requires `dim`), `sparse_vector`. Supported `distance` for `dense_vector`: `cosine` (default), `dot`, `euclidean`. Do not set `distance` on scalar or `sparse_vector` fields. A collection can have at most one field with `isPrimary=true`.
+
+`nullable: true` (default `false`) lets records leave a scalar field empty, for example a document metadata value the document does not contain. Only non-primary scalar fields can be nullable. Milvus enforces it; schemaless providers ignore it.
+
+A `FieldMapping` can carry an optional scalar `dtype` (`text`, `int`, `float`, `bool`, `date`, `array`, `number_array`, `json`). When set, the load converts each value to it the same way for every provider (dates to `YYYY-MM-DD`, arrays to a list of text, ...); a value that cannot be converted is stored as an empty field, so pair it with a `nullable` collection field. Example: `FieldMapping.parse({ name: "issue_date", source: "meta_issue_date", dtype: "date" })`.
 
 Provider-specific settings live in two places:
 
@@ -694,14 +733,23 @@ await recordQuery({ userInput: question }, async (q) => {
 
 **Read the dashboard.**
 
-- `client.evaluation.tracking.tracks.create({ name })` / `.list()` / `.setActive(trackUid, { active })`
-Manage tracks. A disabled track stops accepting traces; its history stays readable.
+- `client.evaluation.tracking.tracks.create({ name, scope? })` / `.list()`
+Create (name 1-200 characters) and list tracks. `scope` is what the track scores: `"queries_and_retrievals"` (default: every query and the searches inside it) or `"retrievals_only"` (only the searches, for systems whose root span is not a question and answer, such as an automation agent).
+
+- `client.evaluation.tracking.tracks.update(trackUid, { active?, scope? })` / `.setActive(trackUid, { active })` / `.setScope(trackUid, { scope })`
+Change a track in one call (`update` needs at least one field). A disabled track stops accepting traces; its history stays readable. A new scope applies to traces evaluated from then on.
 
 - `client.evaluation.tracking.queries(trackUid, { limit })`
 The per-query rows a track has accumulated (input/output, metrics, latency), most recent first.
 
 - `client.evaluation.tracking.query(trackUid, traceId)`
-Drill-down for one query — adds the retrieved contexts, model and token counts.
+Drill-down for one query - adds the retrieved contexts, model and token counts.
+
+- `client.evaluation.tracking.retrievals(trackUid, { limit })`
+The per-search rows a track has accumulated (search type, query, document counts, ranking, metrics, latency), most recent first. `limit` is 1-500 (default 100), as for `queries`.
+
+- `client.evaluation.tracking.retrieval(trackUid, spanId)`
+Drill-down for one search - adds its judged `documents` (`position`, `id`, `score`, `content`, `relevance`).
 
 ```ts
 const res = await client.evaluation.tracking.queries(trackUid);
@@ -719,7 +767,7 @@ import {
   NeuroLinker,
   extractRequestUid,
   extractDocumentIds,
-  SectionGreedyConfig,
+  RecursiveConfig,
   Content,
   EmbeddingVector,
   CollectionSchema,
@@ -747,7 +795,7 @@ await client.management.buckets.addSources(bucketUid, {
 // 3. Chunk
 const chunkJob = await client.chunking.jobs.create({
   bucketUid,
-  chunking: SectionGreedyConfig.parse({ method: "section_greedy", tMin: 100, tMax: 512 }),
+  chunking: RecursiveConfig.parse({ method: "recursive", chunkSize: 512, chunkOverlap: 64 }),
 });
 await client.chunking.jobs.wait(bucketUid, chunkJob.job_uid as string);
 

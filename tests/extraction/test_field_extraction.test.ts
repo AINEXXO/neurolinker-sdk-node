@@ -51,7 +51,7 @@ const SAMPLE_SCHEMA = {
 
 describe("extraction.generateSchema — mocks", () => {
   it("POSTs {description} JSON to /v1/generate-schema", async () => {
-    let captured: { method?: string; url?: string; body?: unknown } = {};
+    const captured: { method?: string; url?: string; body?: unknown } = {};
     server.use(
       http.post(`${BASE_URL}/v1/generate-schema`, async ({ request }) => {
         captured.method = request.method;
@@ -107,7 +107,7 @@ describe("extraction.generateSchema — mocks", () => {
 
 describe("extraction.extractFields — mocks", () => {
   it("URLs mode: includes json_schema + documents_url in multipart form", async () => {
-    let captured: { method?: string; url?: string; body?: string } = {};
+    const captured: { method?: string; url?: string; body?: string } = {};
     server.use(
       http.post(`${BASE_URL}/v1/extract-fields`, async ({ request }) => {
         captured.method = request.method;
@@ -138,7 +138,7 @@ describe("extraction.extractFields — mocks", () => {
   });
 
   it("documents mode: schema present, no documents_url, file part attached", async () => {
-    let captured: { url?: string; body?: string } = {};
+    const captured: { url?: string; body?: string } = {};
     server.use(
       http.post(`${BASE_URL}/v1/extract-fields`, async ({ request }) => {
         captured.url = request.url;
@@ -234,7 +234,7 @@ describe("extraction.extractFields — mocks", () => {
 
 describe("extraction.documents.fields — mocks", () => {
   it("POSTs {document_ids} JSON to /v1/documents/fields", async () => {
-    let captured: { method?: string; url?: string; body?: unknown } = {};
+    const captured: { method?: string; url?: string; body?: unknown } = {};
     server.use(
       http.post(`${BASE_URL}/v1/documents/fields`, async ({ request }) => {
         captured.method = request.method;

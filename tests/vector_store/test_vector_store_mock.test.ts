@@ -180,6 +180,60 @@ describe("vectorStore.jobs", () => {
     ).rejects.toBeInstanceOf(NeuroLinkerConfigError);
   });
 
+  it("create sends a mapping dtype and nullable metadata fields", async () => {
+    let collectionBody: any;
+    let loadBody: any;
+    server.use(
+      http.post(`${BASE_URL}/v1/vector-store/collections`, async ({ request }) => {
+        collectionBody = await request.json();
+        return HttpResponse.json({ success: true });
+      }),
+      http.post(`${BASE_URL}/v1/vector-store/jobs`, async ({ request }) => {
+        loadBody = await request.json();
+        return HttpResponse.json({ job_uid: "vload-2", status: "pending" });
+      }),
+    );
+
+    const client = makeClient();
+    await client.vectorStore.collections.create({
+      collection: {
+        name: "with_meta",
+        fields: [
+          { name: "chunk_id", dtype: "text", isPrimary: true },
+          { name: "issue_date", dtype: "date", nullable: true },
+          { name: "tags", dtype: "array", nullable: true },
+          { name: "text_dense", dtype: "dense_vector", dim: 4 },
+        ],
+      },
+      vectorDbConfig: validVdb,
+    });
+    expect(collectionBody.collection.fields[1]).toEqual({
+      name: "issue_date",
+      dtype: "date",
+      is_primary: false,
+      nullable: true,
+      options: {},
+    });
+    expect(collectionBody.collection.fields[2].nullable).toBe(true);
+    expect(collectionBody.collection.fields[0]).not.toHaveProperty("nullable");
+
+    await client.vectorStore.jobs.create({
+      bucketUid: "b-1",
+      collectionName: "with_meta",
+      fieldMappings: [
+        { name: "chunk_id", source: "item_id" },
+        { name: "issue_date", source: "meta_issue_date", dtype: "date" },
+        { name: "tags", source: "meta_tags", dtype: "array" },
+      ],
+      vectorDbConfig: validVdb,
+    });
+    expect(loadBody.field_mappings).toEqual([
+      { name: "chunk_id", source: "item_id" },
+      { name: "issue_date", source: "meta_issue_date", dtype: "date" },
+      { name: "tags", source: "meta_tags", dtype: "array" },
+    ]);
+  });
+
   it("create rejects empty fieldMappings", async () => {
     const client = makeClient();
     await expect(

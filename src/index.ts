@@ -11,18 +11,30 @@ export {
   extractStatus,
   type EnrichmentMode,
   type DocumentUpload,
+  type MarkdownFieldExtractionArgs,
 } from "./extraction/index.js";
 
 // Chunking
 export {
-  BlockWindowConfig,
+  ByTitleConfig,
   ChunkingConfig,
-  MdHeaderLevelConfig,
-  SectionGreedyConfig,
-  type BlockWindowConfigInput,
+  DEFAULT_CHUNK_SIZE,
+  FixedSizeConfig,
+  MAX_CHUNK_SIZE,
+  MIN_CHUNK_SIZE,
+  MarkdownHeaderConfig,
+  RecursiveConfig,
+  SentenceConfig,
+  TIKTOKEN_ENCODINGS,
+  TokenizerConfig,
+  type ByTitleConfigInput,
   type ChunkingConfigInput,
-  type MdHeaderLevelConfigInput,
-  type SectionGreedyConfigInput,
+  type ChunkingMethod,
+  type FixedSizeConfigInput,
+  type MarkdownHeaderConfigInput,
+  type RecursiveConfigInput,
+  type SentenceConfigInput,
+  type TokenizerConfigInput,
 } from "./chunking/index.js";
 
 // Embedding
@@ -40,6 +52,7 @@ export {
   DType,
   FieldDef,
   FieldMapping,
+  ScalarDType,
   VectorDBConfig,
   type CollectionSchemaInput,
   type FieldDefInput,
@@ -48,10 +61,10 @@ export {
 } from "./vectorStore/index.js";
 
 // Management
-export { type BucketSource } from "./management/index.js";
+export { MAX_BUCKET_NAME_LENGTH, type BucketSource } from "./management/index.js";
 
 // Evaluation
-export { type Dataset } from "./evaluation/index.js";
+export { type Dataset, type TrackScope } from "./evaluation/index.js";
 
 // Evaluation tracking — process-level instrumentation (call once at startup)
 export {

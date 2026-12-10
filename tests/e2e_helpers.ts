@@ -40,14 +40,14 @@ export function assertDocumentsResultsSchema(payload: any) {
 }
 
 export function extractRequestUid(extractResponse: any): string {
-  // Mirror Python: accept top-level request_uid or nested data.request_uid :contentReference[oaicite:8]{index=8}
+  // Mirror Python: accept top-level request_uid or nested data.request_uid
   if (typeof extractResponse?.request_uid === "string") return extractResponse.request_uid;
   if (typeof extractResponse?.data?.request_uid === "string") return extractResponse.data.request_uid;
   throw new Error(`Could not find request_uid in extract response: ${JSON.stringify(extractResponse)}`);
 }
 
 export function extractDocumentIdsFromRequestStatus(statusResponse: any): string[] {
-  // Mirror Python logic :contentReference[oaicite:9]{index=9}
+  // Mirror Python logic
   let documents = statusResponse?.documents;
   if (!documents && statusResponse?.data && typeof statusResponse.data === "object") {
     documents = statusResponse.data.documents;

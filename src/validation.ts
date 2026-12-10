@@ -37,3 +37,18 @@ export function parseListOrThrow<S extends ZodTypeAny>(
   }
   return values.map((item, idx) => parseOrThrow(itemSchema, item, `${label}[${idx}]`));
 }
+
+/**
+ * True when `value` is a UUID string the API accepts. Mirrors Python's
+ * `uuid.UUID(value)`: hyphens, surrounding braces and a `urn:uuid:` prefix
+ * are optional; 32 hex digits remain.
+ */
+export function isUuid(value: unknown): value is string {
+  if (typeof value !== "string") return false;
+  const hex = value
+    .replace(/urn:/g, "")
+    .replace(/uuid:/g, "")
+    .replace(/^[{}]+|[{}]+$/g, "")
+    .replace(/-/g, "");
+  return /^[0-9a-fA-F]{32}$/.test(hex);
+}

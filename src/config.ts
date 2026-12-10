@@ -1,7 +1,7 @@
 import { NeuroLinkerConfigError } from "./errors.js";
 
 // Matches the Python SDK behavior: default to the canonical deployment.
-// In Python you also allow NEUROLINKER_BASE_URL to override default :contentReference[oaicite:6]{index=6}.
+// NEUROLINKER_BASE_URL overrides the default, as in the Python SDK.
 export const DEFAULT_BASE_URL =
   process.env.NEUROLINKER_BASE_URL?.trim() || "https://neurolinker.api.ainexxo.com";
 

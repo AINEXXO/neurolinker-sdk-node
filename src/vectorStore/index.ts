@@ -4,6 +4,7 @@ export {
   DType,
   FieldDef,
   FieldMapping,
+  ScalarDType,
   VectorDBConfig,
   toCollectionSchemaPayload,
   toFieldDefPayload,

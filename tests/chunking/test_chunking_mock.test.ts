@@ -38,7 +38,13 @@ describe("chunking.jobs.create", () => {
     const client = makeClient();
     const resp = await client.chunking.jobs.create({
       bucketUid: "b-1",
-      chunking: { method: "section_greedy", tMin: 100, tMax: 500, modelName: "gte" },
+      chunking: {
+        method: "recursive",
+        chunkSize: 500,
+        chunkOverlap: 50,
+        tokenizer: { provider: "tiktoken", name: "cl100k_base" },
+        metadataRequestUid: "req-meta-1",
+      },
     });
 
     expect(resp).toEqual({ job_uid: "job-123", status: "queued" });
@@ -46,10 +52,11 @@ describe("chunking.jobs.create", () => {
     expect(receivedBody).toEqual({
       bucket_uid: "b-1",
       chunking: {
-        method: "section_greedy",
-        t_min: 100,
-        t_max: 500,
-        model_name: "gte",
+        method: "recursive",
+        chunk_size: 500,
+        chunk_overlap: 50,
+        tokenizer: { provider: "tiktoken", name: "cl100k_base" },
+        metadata_request_uid: "req-meta-1",
       },
     });
   });
@@ -59,19 +66,48 @@ describe("chunking.jobs.create", () => {
     await expect(
       client.chunking.jobs.create({
         bucketUid: "",
-        chunking: { method: "section_greedy" },
+        chunking: { method: "recursive" },
       }),
     ).rejects.toBeInstanceOf(NeuroLinkerConfigError);
   });
 
-  it("rejects an invalid chunking config", async () => {
+  it.each([
+    [{ method: "markdown_header", headingLevel: 3 }, { method: "markdown_header", heading_level: 3 }],
+    [{ method: "by_title", minChunkSize: 64 }, { method: "by_title", min_chunk_size: 64 }],
+    [{ method: "fixed_size", chunkSize: 128 }, { method: "fixed_size", chunk_size: 128 }],
+    [{ method: "sentence", chunkOverlap: 0 }, { method: "sentence", chunk_overlap: 0 }],
+  ] as const)("sends %j as %j", async (chunking, wire) => {
+    let receivedBody: unknown;
+    server.use(
+      http.post(`${BASE_URL}/v1/chunk/jobs`, async ({ request }) => {
+        receivedBody = await request.json();
+        return HttpResponse.json({ job_uid: "job-1", status: "pending" });
+      }),
+    );
+    await makeClient().chunking.jobs.create({ bucketUid: "b-1", chunking });
+    expect(receivedBody).toEqual({ bucket_uid: "b-1", chunking: wire });
+  });
+
+  it("rejects an invalid chunking config before sending", async () => {
     const client = makeClient();
     await expect(
       client.chunking.jobs.create({
         bucketUid: "b-1",
-        chunking: { method: "md_header_level", chunkAtLevel: 99 } as never,
+        chunking: { method: "markdown_header", headingLevel: 99 },
+      }),
+    ).rejects.toThrow(/Invalid chunking config: headingLevel/);
+    await expect(
+      client.chunking.jobs.create({
+        bucketUid: "b-1",
+        chunking: { method: "section_greedy", tMax: 500 } as never,
       }),
     ).rejects.toBeInstanceOf(NeuroLinkerConfigError);
+    await expect(
+      client.chunking.jobs.create({
+        bucketUid: "b-1",
+        chunking: { method: "recursive", chunkSize: 100, chunkOverlap: 100 },
+      }),
+    ).rejects.toThrow("chunkOverlap (100) must be less than chunkSize (100)");
   });
 
   it("propagates a non-2xx HTTP response as NeuroLinkerAPIError", async () => {
@@ -85,7 +121,7 @@ describe("chunking.jobs.create", () => {
     await expect(
       client.chunking.jobs.create({
         bucketUid: "b-1",
-        chunking: { method: "section_greedy" },
+        chunking: { method: "recursive" },
       }),
     ).rejects.toBeInstanceOf(NeuroLinkerAPIError);
   });

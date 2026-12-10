@@ -14,7 +14,7 @@ describe("e2e chunking — full flow", () => {
 
       const submit = await client.chunking.jobs.create({
         bucketUid: BUCKET_UID!,
-        chunking: { method: "section_greedy", tMin: 100, tMax: 512 },
+        chunking: { method: "recursive", chunkSize: 512, chunkOverlap: 64 },
       });
       const jobUid = (submit as Record<string, unknown>).job_uid as string;
       expect(typeof jobUid).toBe("string");

@@ -37,7 +37,7 @@ const NEW_DOC = "8354971b-653a-4597-87a1-ab9638b5c235";
 
 describe("extraction.extractFieldsFromMarkdown — mocks", () => {
   it("POSTs a JSON body to /v1/extract-fields-from-markdown", async () => {
-    let captured: { method?: string; url?: string; body?: any } = {};
+    const captured: { method?: string; url?: string; body?: any } = {};
     server.use(
       http.post(`${BASE_URL}/v1/extract-fields-from-markdown`, async ({ request }) => {
         captured.method = request.method;
@@ -72,7 +72,7 @@ describe("extraction.extractFieldsFromMarkdown — mocks", () => {
   });
 
   it("omits optional alias/description when not provided", async () => {
-    let captured: { body?: any } = {};
+    const captured: { body?: any } = {};
     server.use(
       http.post(`${BASE_URL}/v1/extract-fields-from-markdown`, async ({ request }) => {
         captured.body = await request.json();
@@ -97,6 +97,43 @@ describe("extraction.extractFieldsFromMarkdown — mocks", () => {
     ).rejects.toBeInstanceOf(NeuroLinkerConfigError);
   });
 
+  it("sends bucket_uid instead of document_ids for a bucket", async () => {
+    const BUCKET = "0b6c8f0a-3c63-4b2f-9a43-2f1f9a0b7d11";
+    const captured: { body?: any } = {};
+    server.use(
+      http.post(`${BASE_URL}/v1/extract-fields-from-markdown`, async ({ request }) => {
+        captured.body = await request.json();
+        return HttpResponse.json({ request_uid: "r", status: "PENDING", document_map: [], skipped: [] });
+      }),
+    );
+
+    await makeClient().extraction.extractFieldsFromMarkdown({
+      jsonSchema: SAMPLE_SCHEMA,
+      bucketUid: BUCKET,
+    });
+
+    expect(captured.body).toEqual({ bucket_uid: BUCKET, json_schema: SAMPLE_SCHEMA });
+  });
+
+  it("rejects both documentIds and bucketUid, or neither (no request sent)", async () => {
+    await expect(
+      makeClient().extraction.extractFieldsFromMarkdown({
+        jsonSchema: SAMPLE_SCHEMA,
+        documentIds: [SOURCE_DOC],
+        bucketUid: "b-1",
+      } as never),
+    ).rejects.toThrow("provide exactly one of 'documentIds' or 'bucketUid'");
+    await expect(
+      makeClient().extraction.extractFieldsFromMarkdown({ jsonSchema: SAMPLE_SCHEMA } as never),
+    ).rejects.toThrow("provide exactly one of 'documentIds' or 'bucketUid'");
+  });
+
+  it("rejects an empty bucketUid (no request sent)", async () => {
+    await expect(
+      makeClient().extraction.extractFieldsFromMarkdown({ jsonSchema: SAMPLE_SCHEMA, bucketUid: "" }),
+    ).rejects.toThrow("bucketUid must be a non-empty string.");
+  });
+
   it("rejects an empty schema (no request sent)", async () => {
     await expect(
       makeClient().extraction.extractFieldsFromMarkdown({
@@ -113,7 +150,7 @@ describe("extraction.extractFieldsFromMarkdown — mocks", () => {
 
 describe("extraction.documents.scalars — mocks", () => {
   it("POSTs { document_ids } to /v1/documents/scalars", async () => {
-    let captured: { url?: string; body?: any } = {};
+    const captured: { url?: string; body?: any } = {};
     server.use(
       http.post(`${BASE_URL}/v1/documents/scalars`, async ({ request }) => {
         captured.url = request.url;

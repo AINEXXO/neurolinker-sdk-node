@@ -1,10 +1,26 @@
 import { waitForTerminalStatus } from "../polling.js";
 import { DocumentsResource } from "./documents.js";
-import { DocumentUpload, EnrichmentMode, ExtractResource } from "./extract.js";
+import {
+  DocumentUpload,
+  EnrichmentMode,
+  ExtractResource,
+  type MarkdownFieldExtractionArgs,
+} from "./extract.js";
 import { extractStatus, extractionTimeoutSuffix } from "./helpers.js";
 import { StatusResource } from "./status.js";
 import { TasksResource } from "./tasks.js";
 import { ZipResource } from "./zip.js";
+
+/**
+ * Overall request statuses that end `waitForRequest`. The API reports
+ * `processing` until every document is done, then `completed` (all
+ * completed), `failed` (all failed) or `partial` (a mix of both).
+ */
+export const EXTRACTION_TERMINAL_STATES: ReadonlySet<string> = new Set([
+  "completed",
+  "failed",
+  "partial",
+]);
 
 export class ExtractionModule {
   public readonly status: StatusResource;
@@ -42,6 +58,10 @@ export class ExtractionModule {
     alias?: string;
     description?: string;
     enrichmentMode?: EnrichmentMode;
+    /** Re-read pages with tables or charts with a large vision model
+     * (server default true). `false` keeps the layout model's reading:
+     * faster and cheaper, less accurate on tables and charts. */
+    tableReread?: boolean;
   }): Promise<Record<string, unknown>> {
     return await this._extract.extract(args);
   }
@@ -56,12 +76,11 @@ export class ExtractionModule {
     return await this._extract.extractFields(args);
   }
 
-  async extractFieldsFromMarkdown(args: {
-    jsonSchema: Record<string, unknown>;
-    documentIds: string[];
-    alias?: string;
-    description?: string;
-  }): Promise<Record<string, unknown>> {
+  /** Extract scalar fields from the markdown of already full-extracted
+   * documents, named by exactly one of `documentIds` or `bucketUid`. */
+  async extractFieldsFromMarkdown(
+    args: MarkdownFieldExtractionArgs,
+  ): Promise<Record<string, unknown>> {
     return await this._extract.extractFieldsFromMarkdown(args);
   }
 
@@ -82,6 +101,13 @@ export class ExtractionModule {
     return await this._zip.makeZip(args);
   }
 
+  /**
+   * Poll `GET /v1/request-status/{requestUid}` until the request is
+   * `completed`, `failed` or `partial` (some documents completed, others
+   * failed), and return the last status body. Check `status` (and each
+   * `documents[].status`) on the result: `partial` is not a success.
+   * A 404 (documents not registered yet) keeps polling. Throws on timeout.
+   */
   async waitForRequest(
     requestUid: string,
     opts?: {
@@ -96,6 +122,7 @@ export class ExtractionModule {
       timeoutS: opts?.timeoutS ?? this.timeoutS,
       pollIntervalS: opts?.pollIntervalS ?? this.pollIntervalS,
       pollMaxIntervalS: opts?.pollMaxIntervalS ?? this.pollMaxIntervalS,
+      terminalStates: EXTRACTION_TERMINAL_STATES,
       identifier: `request ${requestUid}`,
       timeoutContext: extractionTimeoutSuffix,
     });

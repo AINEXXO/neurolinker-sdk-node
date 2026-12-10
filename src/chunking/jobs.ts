@@ -19,6 +19,12 @@ export class JobsResource {
     private readonly pollMaxIntervalS: number,
   ) {}
 
+  /**
+   * POST /v1/chunk/jobs: chunk every document of a bucket. `chunking` is one
+   * of the five methods (`recursive`, `fixed_size`, `sentence`,
+   * `markdown_header`, `by_title`); it is validated before sending and an
+   * invalid config throws `NeuroLinkerConfigError`.
+   */
   async create(args: {
     bucketUid: string;
     chunking: ChunkingConfigInput;
@@ -42,6 +48,8 @@ export class JobsResource {
     });
   }
 
+  /** GET /v1/chunk/jobs/{bucketUid}/{jobUid}. The body carries `status`,
+   * `summary`, `error` and `failed_files` (files that could not be chunked). */
   async get(bucketUid: string, jobUid: string): Promise<Record<string, unknown>> {
     if (!bucketUid) {
       throw new NeuroLinkerConfigError("bucketUid must be a non-empty string.");

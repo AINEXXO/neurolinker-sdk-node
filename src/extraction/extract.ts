@@ -12,7 +12,19 @@ interface FormPayloadFields {
   description?: string;
   jsonSchema?: Record<string, unknown>;
   enrichmentMode?: EnrichmentMode;
+  tableReread?: boolean;
 }
+
+/** Arguments of `extractFieldsFromMarkdown`: exactly one of `documentIds`
+ * and `bucketUid` names the source documents. */
+export type MarkdownFieldExtractionArgs = {
+  jsonSchema: Record<string, unknown>;
+  alias?: string;
+  description?: string;
+} & (
+  | { documentIds: string[]; bucketUid?: never }
+  | { bucketUid: string; documentIds?: never }
+);
 
 function validateSubmitModes(args: {
   hasDocs: boolean;
@@ -59,6 +71,31 @@ function validateEnrichmentMode(
   }
 }
 
+function validateTableReread(tableReread: unknown): void {
+  if (tableReread !== undefined && typeof tableReread !== "boolean") {
+    throw new NeuroLinkerConfigError(
+      `tableReread must be a boolean, got ${JSON.stringify(tableReread)}.`,
+    );
+  }
+}
+
+function validateMarkdownTargets(documentIds: unknown, bucketUid: unknown): void {
+  if ((documentIds === undefined) === (bucketUid === undefined)) {
+    throw new NeuroLinkerConfigError(
+      "Invalid extractFieldsFromMarkdown call: provide exactly one of 'documentIds' or 'bucketUid'.",
+    );
+  }
+  if (
+    documentIds !== undefined &&
+    (!Array.isArray(documentIds) || documentIds.length === 0)
+  ) {
+    throw new NeuroLinkerConfigError("documentIds must be a non-empty array.");
+  }
+  if (bucketUid !== undefined && (typeof bucketUid !== "string" || !bucketUid)) {
+    throw new NeuroLinkerConfigError("bucketUid must be a non-empty string.");
+  }
+}
+
 function encodeFormPayload(fields: FormPayloadFields): string {
   const payload: Record<string, unknown> = {};
   if (fields.urls && fields.urls.length > 0) payload.documents_url = fields.urls;
@@ -66,6 +103,7 @@ function encodeFormPayload(fields: FormPayloadFields): string {
   if (fields.description) payload.description = fields.description;
   if (fields.jsonSchema !== undefined) payload.json_schema = fields.jsonSchema;
   if (fields.enrichmentMode !== undefined) payload.enrichment_mode = fields.enrichmentMode;
+  if (fields.tableReread !== undefined) payload.table_reread = fields.tableReread;
   return JSON.stringify(payload);
 }
 
@@ -91,11 +129,13 @@ export class ExtractResource {
     alias?: string;
     description?: string;
     enrichmentMode?: EnrichmentMode;
+    tableReread?: boolean;
   }): Promise<Record<string, unknown>> {
     const hasDocs = !!args.documents && args.documents.length > 0;
     const hasUrls = !!args.urls && args.urls.length > 0;
     validateSubmitModes({ hasDocs, hasUrls, methodLabel: "extract" });
     validateEnrichmentMode(args.enrichmentMode);
+    validateTableReread(args.tableReread);
 
     const url = buildUrl(this.baseUrl, "/v1/extract");
     const fd = new FormData();
@@ -106,6 +146,7 @@ export class ExtractResource {
         alias: args.alias,
         description: args.description,
         enrichmentMode: args.enrichmentMode,
+        tableReread: args.tableReread,
       }),
     );
     if (hasDocs) appendDocuments(fd, args.documents!);
@@ -157,29 +198,25 @@ export class ExtractResource {
    * POST /v1/extract-fields-from-markdown
    *
    * Extracts scalar fields from the markdown of already full-extracted documents
-   * (no upload). `documentIds` are the `document_uid` values of completed
-   * full-extraction documents. The response carries a `document_map` mapping each
-   * source `document_uid` to a new one — use the new ids for polling
-   * (`status.request` / `waitForRequest`) and retrieval (`documents.scalars`).
-   * See `extractMarkdownDocumentIds`. Source documents rejected at submit are
-   * listed in the response's `skipped`.
+   * (no upload). Name the documents with exactly one of `documentIds` (the
+   * `document_uid` values of completed full-extraction documents) or
+   * `bucketUid` (every document the bucket points at). The response carries a
+   * `document_map` mapping each source `document_uid` to a new one: use the new
+   * ids for polling (`status.request` / `waitForRequest`) and retrieval
+   * (`documents.scalars`). See `extractMarkdownDocumentIds`. Source documents
+   * rejected at submit are listed in the response's `skipped`.
    */
-  async extractFieldsFromMarkdown(args: {
-    jsonSchema: Record<string, unknown>;
-    documentIds: string[];
-    alias?: string;
-    description?: string;
-  }): Promise<Record<string, unknown>> {
-    if (!args.documentIds || args.documentIds.length === 0) {
-      throw new NeuroLinkerConfigError("documentIds must be a non-empty array.");
-    }
+  async extractFieldsFromMarkdown(
+    args: MarkdownFieldExtractionArgs,
+  ): Promise<Record<string, unknown>> {
+    validateMarkdownTargets(args.documentIds, args.bucketUid);
     validateJsonSchema(args.jsonSchema);
 
     const url = buildUrl(this.baseUrl, "/v1/extract-fields-from-markdown");
-    const body: Record<string, unknown> = {
-      document_ids: args.documentIds,
-      json_schema: args.jsonSchema,
-    };
+    const body: Record<string, unknown> = {};
+    if (args.documentIds !== undefined) body.document_ids = args.documentIds;
+    if (args.bucketUid !== undefined) body.bucket_uid = args.bucketUid;
+    body.json_schema = args.jsonSchema;
     if (args.alias) body.alias = args.alias;
     if (args.description) body.description = args.description;
 

@@ -21,7 +21,7 @@ function makeClient(): NeuroLinker {
 
 describe("extraction.extract — mocks", () => {
   it("URLs mode: includes alias, description and enrichment_mode in multipart form", async () => {
-    let captured: { url?: string; body?: string } = {};
+    const captured: { url?: string; body?: string } = {};
     server.use(
       http.post(`${BASE_URL}/v1/extract`, async ({ request }) => {
         captured.url = request.url;
@@ -71,6 +71,47 @@ describe("extraction.extract — mocks", () => {
     expect(body).toContain("base");
     expect(body).not.toContain("documents_url");
     expect((resp as any).request_uid).toBe("req-2");
+  });
+
+  it.each([true, false])("sends table_reread=%s in the form JSON", async (tableReread) => {
+    let form: Record<string, unknown> | undefined;
+    server.use(
+      http.post(`${BASE_URL}/v1/extract`, async ({ request }) => {
+        const fd = await request.formData();
+        form = JSON.parse(String(fd.get("form")));
+        return HttpResponse.json({ request_uid: "req-t", status: "PENDING" });
+      }),
+    );
+    await makeClient().extraction.extract({
+      urls: ["https://example.com/report.pdf"],
+      tableReread,
+    });
+    expect(form).toEqual({
+      documents_url: ["https://example.com/report.pdf"],
+      table_reread: tableReread,
+    });
+  });
+
+  it("omits table_reread when not given (server default true)", async () => {
+    let form: Record<string, unknown> | undefined;
+    server.use(
+      http.post(`${BASE_URL}/v1/extract`, async ({ request }) => {
+        const fd = await request.formData();
+        form = JSON.parse(String(fd.get("form")));
+        return HttpResponse.json({ request_uid: "req-t", status: "PENDING" });
+      }),
+    );
+    await makeClient().extraction.extract({ urls: ["https://example.com/report.pdf"] });
+    expect(form).not.toHaveProperty("table_reread");
+  });
+
+  it("rejects a non-boolean tableReread", async () => {
+    await expect(
+      makeClient().extraction.extract({
+        urls: ["https://example.com/report.pdf"],
+        tableReread: "no" as never,
+      }),
+    ).rejects.toThrow("tableReread must be a boolean");
   });
 
   it("rejects invalid enrichmentMode", async () => {

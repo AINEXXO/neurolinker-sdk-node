@@ -49,3 +49,34 @@ describe("e2e evaluation — tracking (manual)", () => {
     90_000,
   );
 });
+
+describe("e2e evaluation - tracking scope and retrievals", () => {
+  it.skipIf(!TOKEN)(
+    "create with scope -> update -> list retrievals",
+    async () => {
+      const client = NeuroLinker.fromEnv();
+      const tracks = client.evaluation.tracking.tracks;
+
+      const track = await tracks.create({
+        name: `sdk-e2e-scope-${Date.now()}`,
+        scope: "retrievals_only",
+      });
+      const trackUid = (track as Record<string, unknown>).track_uid as string;
+      expect((track as Record<string, unknown>).scope).toBe("retrievals_only");
+
+      const scoped = await tracks.setScope(trackUid, { scope: "queries_and_retrievals" });
+      expect((scoped as Record<string, unknown>).scope).toBe("queries_and_retrievals");
+
+      // A new track has no searches yet: the read must still answer with the shape.
+      const res = await client.evaluation.tracking.retrievals(trackUid, { limit: 5 });
+      expect((res as Record<string, unknown>).track_uid).toBe(trackUid);
+      expect(Array.isArray((res as Record<string, unknown>).retrievals)).toBe(true);
+
+      // Disable the track (cleanup) together with a scope change, in one PATCH.
+      const updated = await tracks.update(trackUid, { active: false, scope: "retrievals_only" });
+      expect((updated as Record<string, unknown>).active).toBe(false);
+      expect((updated as Record<string, unknown>).scope).toBe("retrievals_only");
+    },
+    60_000,
+  );
+});

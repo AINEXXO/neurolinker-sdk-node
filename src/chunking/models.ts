@@ -1,124 +1,201 @@
 import { z } from "zod";
 
-const commonChunkingOptions = {
-  modelName: z.string().optional(),
+/** tiktoken encodings the API accepts (OpenAI `text-embedding-*` models). */
+export const TIKTOKEN_ENCODINGS = ["cl100k_base", "o200k_base"] as const;
+/** Server default chunk size, in tokens, used when `chunkSize` is omitted. */
+export const DEFAULT_CHUNK_SIZE = 512;
+/** Smallest `chunkSize` the API accepts, in tokens. */
+export const MIN_CHUNK_SIZE = 16;
+/** Largest `chunkSize` the API accepts, in tokens. */
+export const MAX_CHUNK_SIZE = 8192;
+
+// Hugging Face repository id ("org/model" or "model"), as the API checks it.
+// Python's `\w` is Unicode-aware, hence the `u` flag and the letter/number classes.
+const HF_REPO_ID = /^[A-Za-z0-9][\p{L}\p{N}_.-]{0,95}(\/[\p{L}\p{N}_.-]{1,96})?$/u;
+
+/**
+ * Tokenizer that measures chunk sizes; match it to the embedding model.
+ * `provider` is `"huggingface"` (default, any Hugging Face Hub tokenizer, name
+ * is a repository id such as `BAAI/bge-m3`) or `"tiktoken"` (name is
+ * `cl100k_base` or `o200k_base`). Omit the tokenizer to use the server default,
+ * huggingface `BAAI/bge-m3`.
+ */
+export const TokenizerConfig = z
+  .object({
+    provider: z.enum(["huggingface", "tiktoken"]).default("huggingface"),
+    name: z.string(),
+  })
+  .strict()
+  .superRefine((value, ctx) => {
+    if (value.provider === "tiktoken") {
+      if (!(TIKTOKEN_ENCODINGS as readonly string[]).includes(value.name)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["name"],
+          message: `tiktoken encoding must be one of ${JSON.stringify(TIKTOKEN_ENCODINGS)}`,
+        });
+      }
+    } else if (!HF_REPO_ID.test(value.name)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["name"],
+        message: "Hugging Face tokenizer name must be a repository id like 'org/model'",
+      });
+    }
+  });
+
+const chunkSize = z.number().int().min(MIN_CHUNK_SIZE).max(MAX_CHUNK_SIZE).optional();
+
+/** Options valid for every method. Omitted values use the server defaults. */
+const commonOptions = {
+  tokenizer: TokenizerConfig.optional(),
   parseFigures: z.boolean().optional(),
   parseTables: z.boolean().optional(),
   parseHeaders: z.boolean().optional(),
   parseFooters: z.boolean().optional(),
+  /** `request_uid` of a markdown field extraction run on this bucket; the
+   * vector load joins its per-document fields on every record. */
+  metadataRequestUid: z.string().optional(),
 };
 
-const sectionGreedyConfigBase = z
+const overlapOptions = {
+  ...commonOptions,
+  chunkSize,
+  chunkOverlap: z.number().int().min(0).optional(),
+};
+
+const recursiveBase = z.object({ method: z.literal("recursive"), ...overlapOptions }).strict();
+const fixedSizeBase = z.object({ method: z.literal("fixed_size"), ...overlapOptions }).strict();
+const sentenceBase = z.object({ method: z.literal("sentence"), ...overlapOptions }).strict();
+const markdownHeaderBase = z
   .object({
-    method: z.literal("section_greedy"),
-    tMin: z.number().int().min(1).optional(),
-    tMax: z.number().int().min(1).optional(),
-    ...commonChunkingOptions,
+    method: z.literal("markdown_header"),
+    ...commonOptions,
+    headingLevel: z.number().int().min(1).max(6).optional(),
+    chunkSize,
+  })
+  .strict();
+const byTitleBase = z
+  .object({
+    method: z.literal("by_title"),
+    ...commonOptions,
+    chunkSize,
+    minChunkSize: z.number().int().min(0).optional(),
   })
   .strict();
 
-function validateSectionGreedyBudget(
-  value: { tMin?: number; tMax?: number },
+/**
+ * Reject a value that is not below the effective chunk size: the given
+ * `chunkSize` or the server default, as the server resolves it.
+ */
+function checkBelowChunkSize(
+  field: "chunkOverlap" | "minChunkSize",
+  value: number | undefined,
+  size: number | undefined,
   ctx: z.RefinementCtx,
 ): void {
-  if (
-    value.tMin !== undefined &&
-    value.tMax !== undefined &&
-    value.tMin >= value.tMax
-  ) {
+  const effective = size ?? DEFAULT_CHUNK_SIZE;
+  if (value !== undefined && value >= effective) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
-      message: `tMin (${value.tMin}) must be less than tMax (${value.tMax})`,
-      path: ["tMin"],
+      path: [field],
+      message: `${field} (${value}) must be less than chunkSize (${effective})`,
     });
   }
 }
 
-export const SectionGreedyConfig = sectionGreedyConfigBase.superRefine((value, ctx) => {
-  validateSectionGreedyBudget(value, ctx);
-});
+type ParsedBase =
+  | z.infer<typeof recursiveBase>
+  | z.infer<typeof fixedSizeBase>
+  | z.infer<typeof sentenceBase>
+  | z.infer<typeof markdownHeaderBase>
+  | z.infer<typeof byTitleBase>;
 
-export const MdHeaderLevelConfig = z
-  .object({
-    method: z.literal("md_header_level"),
-    chunkAtLevel: z.number().int().min(1).max(6).optional(),
-    ...commonChunkingOptions,
-  })
-  .strict();
+function refineChunking(value: ParsedBase, ctx: z.RefinementCtx): void {
+  switch (value.method) {
+    case "recursive":
+    case "fixed_size":
+    case "sentence":
+      checkBelowChunkSize("chunkOverlap", value.chunkOverlap, value.chunkSize, ctx);
+      return;
+    case "by_title":
+      checkBelowChunkSize("minChunkSize", value.minChunkSize, value.chunkSize, ctx);
+      return;
+    case "markdown_header":
+      return;
+  }
+}
 
-export const BlockWindowConfig = z
-  .object({
-    method: z.literal("block_window"),
-    tMax: z.number().int().min(1).optional(),
-    overlapBlocks: z.number().int().min(0).optional(),
-    overlapMode: z.enum(["within_budget", "extra_budget"]).optional(),
-    ...commonChunkingOptions,
-  })
-  .strict();
+/** Splits on the largest boundary that fits (paragraph, line, sentence, word)
+ * and packs the pieces up to `chunkSize` tokens, with token overlap.
+ * General-purpose default. */
+export const RecursiveConfig = recursiveBase.superRefine(refineChunking);
 
+/** Windows of exactly `chunkSize` tokens with token overlap, cut anywhere in
+ * the text. Figures and tables are kept whole. */
+export const FixedSizeConfig = fixedSizeBase.superRefine(refineChunking);
+
+/** Packs whole sentences up to `chunkSize` tokens, with whole-sentence
+ * overlap. A sentence is only cut when it alone exceeds the chunk size. */
+export const SentenceConfig = sentenceBase.superRefine(refineChunking);
+
+/** One chunk per section at `headingLevel`; deeper sections stay with their
+ * parent, oversized sections are split to fit `chunkSize`. */
+export const MarkdownHeaderConfig = markdownHeaderBase.superRefine(refineChunking);
+
+/** A new chunk at every heading; sections are combined while the chunk is
+ * below `minChunkSize` and the result fits `chunkSize`. */
+export const ByTitleConfig = byTitleBase.superRefine(refineChunking);
+
+/** Chunking configuration, discriminated on `method`. */
 export const ChunkingConfig = z
   .discriminatedUnion("method", [
-    sectionGreedyConfigBase,
-    MdHeaderLevelConfig,
-    BlockWindowConfig,
+    recursiveBase,
+    fixedSizeBase,
+    sentenceBase,
+    markdownHeaderBase,
+    byTitleBase,
   ])
-  .superRefine((value, ctx) => {
-    if (value.method === "section_greedy") {
-      validateSectionGreedyBudget(value, ctx);
-    }
-  });
+  .superRefine(refineChunking);
 
-export type SectionGreedyConfigInput = z.input<typeof SectionGreedyConfig>;
-export type MdHeaderLevelConfigInput = z.input<typeof MdHeaderLevelConfig>;
-export type BlockWindowConfigInput = z.input<typeof BlockWindowConfig>;
+export type ChunkingMethod = z.infer<typeof ChunkingConfig>["method"];
+export type TokenizerConfigInput = z.input<typeof TokenizerConfig>;
+export type RecursiveConfigInput = z.input<typeof RecursiveConfig>;
+export type FixedSizeConfigInput = z.input<typeof FixedSizeConfig>;
+export type SentenceConfigInput = z.input<typeof SentenceConfig>;
+export type MarkdownHeaderConfigInput = z.input<typeof MarkdownHeaderConfig>;
+export type ByTitleConfigInput = z.input<typeof ByTitleConfig>;
 export type ChunkingConfigInput = z.input<typeof ChunkingConfig>;
 
-type CommonPayload = {
-  model_name?: string;
-  parse_figures?: boolean;
-  parse_tables?: boolean;
-  parse_headers?: boolean;
-  parse_footers?: boolean;
-};
-
-function commonToPayload(parsed: {
-  modelName?: string;
-  parseFigures?: boolean;
-  parseTables?: boolean;
-  parseHeaders?: boolean;
-  parseFooters?: boolean;
-}): CommonPayload {
-  const out: CommonPayload = {};
-  if (parsed.modelName !== undefined) out.model_name = parsed.modelName;
+/** Convert a parsed config to the snake_case wire body; omitted values stay omitted. */
+export function toChunkingPayload(
+  parsed: z.infer<typeof ChunkingConfig>,
+): Record<string, unknown> {
+  const out: Record<string, unknown> = { method: parsed.method };
+  if (parsed.tokenizer !== undefined) {
+    out.tokenizer = { provider: parsed.tokenizer.provider, name: parsed.tokenizer.name };
+  }
   if (parsed.parseFigures !== undefined) out.parse_figures = parsed.parseFigures;
   if (parsed.parseTables !== undefined) out.parse_tables = parsed.parseTables;
   if (parsed.parseHeaders !== undefined) out.parse_headers = parsed.parseHeaders;
   if (parsed.parseFooters !== undefined) out.parse_footers = parsed.parseFooters;
-  return out;
-}
-
-export function toChunkingPayload(
-  parsed: z.infer<typeof ChunkingConfig>,
-): Record<string, unknown> {
-  const common = commonToPayload(parsed);
-  switch (parsed.method) {
-    case "section_greedy": {
-      const out: Record<string, unknown> = { method: "section_greedy", ...common };
-      if (parsed.tMin !== undefined) out.t_min = parsed.tMin;
-      if (parsed.tMax !== undefined) out.t_max = parsed.tMax;
-      return out;
-    }
-    case "md_header_level": {
-      const out: Record<string, unknown> = { method: "md_header_level", ...common };
-      if (parsed.chunkAtLevel !== undefined) out.chunk_at_level = parsed.chunkAtLevel;
-      return out;
-    }
-    case "block_window": {
-      const out: Record<string, unknown> = { method: "block_window", ...common };
-      if (parsed.tMax !== undefined) out.t_max = parsed.tMax;
-      if (parsed.overlapBlocks !== undefined) out.overlap_blocks = parsed.overlapBlocks;
-      if (parsed.overlapMode !== undefined) out.overlap_mode = parsed.overlapMode;
-      return out;
-    }
+  if (parsed.metadataRequestUid !== undefined) {
+    out.metadata_request_uid = parsed.metadataRequestUid;
   }
+  if (parsed.chunkSize !== undefined) out.chunk_size = parsed.chunkSize;
+
+  switch (parsed.method) {
+    case "recursive":
+    case "fixed_size":
+    case "sentence":
+      if (parsed.chunkOverlap !== undefined) out.chunk_overlap = parsed.chunkOverlap;
+      break;
+    case "markdown_header":
+      if (parsed.headingLevel !== undefined) out.heading_level = parsed.headingLevel;
+      break;
+    case "by_title":
+      if (parsed.minChunkSize !== undefined) out.min_chunk_size = parsed.minChunkSize;
+      break;
+  }
+  return out;
 }

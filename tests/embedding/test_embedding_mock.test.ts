@@ -152,6 +152,56 @@ describe("embedding.jobs.create", () => {
     ).rejects.toBeInstanceOf(NeuroLinkerConfigError);
   });
 
+  it("sends batchSize and provider params on the wire", async () => {
+    let received: any;
+    server.use(
+      http.post(`${BASE_URL}/v1/embed/jobs`, async ({ request }) => {
+        received = await request.json();
+        return HttpResponse.json({ job_uid: "embed-p", status: "pending" });
+      }),
+    );
+    await makeClient().embedding.jobs.create({
+      bucketUid: "b-1",
+      embeddings: [
+        {
+          contentType: "text",
+          inputs: ["content"],
+          vectors: [
+            {
+              vectorType: "dense",
+              fieldName: "text_dense_openai",
+              modelName: "openai/text-embedding-3-small",
+              apiKey: "sk-test",
+              batchSize: 64,
+              dimensions: 512,
+            },
+          ],
+        },
+      ],
+    });
+    expect(received.embeddings[0].vectors[0]).toEqual({
+      vector_type: "dense",
+      field_name: "text_dense_openai",
+      model_name: "openai/text-embedding-3-small",
+      api_key: "sk-test",
+      batch_size: 64,
+      dimensions: 512,
+    });
+  });
+
+  it("rejects a fieldName used twice in the request before sending", async () => {
+    const vector = { vectorType: "dense", fieldName: "dup", modelName: "ainexxo-bge-m3" } as const;
+    await expect(
+      makeClient().embedding.jobs.create({
+        bucketUid: "b-1",
+        embeddings: [
+          { contentType: "text", inputs: ["content"], vectors: [vector] },
+          { contentType: "table", inputs: ["content"], vectors: [vector] },
+        ],
+      }),
+    ).rejects.toThrow("duplicate fieldName values are not allowed: dup");
+  });
+
   it("propagates non-2xx as NeuroLinkerAPIError", async () => {
     server.use(
       http.post(`${BASE_URL}/v1/embed/jobs`, () =>

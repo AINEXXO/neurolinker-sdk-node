@@ -6,6 +6,17 @@ import { StatusResource } from "./status.js";
 import { TasksResource } from "./tasks.js";
 import { ZipResource } from "./zip.js";
 
+/**
+ * Overall request statuses that end `waitForRequest`. The API reports
+ * `processing` until every document is done, then `completed` (all
+ * completed), `failed` (all failed) or `partial` (a mix of both).
+ */
+export const EXTRACTION_TERMINAL_STATES: ReadonlySet<string> = new Set([
+  "completed",
+  "failed",
+  "partial",
+]);
+
 export class ExtractionModule {
   public readonly status: StatusResource;
   public readonly documents: DocumentsResource;
@@ -82,6 +93,13 @@ export class ExtractionModule {
     return await this._zip.makeZip(args);
   }
 
+  /**
+   * Poll `GET /v1/request-status/{requestUid}` until the request is
+   * `completed`, `failed` or `partial` (some documents completed, others
+   * failed), and return the last status body. Check `status` (and each
+   * `documents[].status`) on the result: `partial` is not a success.
+   * A 404 (documents not registered yet) keeps polling. Throws on timeout.
+   */
   async waitForRequest(
     requestUid: string,
     opts?: {
@@ -96,6 +114,7 @@ export class ExtractionModule {
       timeoutS: opts?.timeoutS ?? this.timeoutS,
       pollIntervalS: opts?.pollIntervalS ?? this.pollIntervalS,
       pollMaxIntervalS: opts?.pollMaxIntervalS ?? this.pollMaxIntervalS,
+      terminalStates: EXTRACTION_TERMINAL_STATES,
       identifier: `request ${requestUid}`,
       timeoutContext: extractionTimeoutSuffix,
     });

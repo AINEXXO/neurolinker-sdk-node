@@ -1,18 +1,14 @@
 import { NeuroLinkerAPIError } from "./errors.js";
 
-export const DEFAULT_TERMINAL_STATES: ReadonlySet<string> = new Set([
-  "completed",
-  "failed",
-  "pending",
-]);
-
 export interface WaitOptions<T> {
   fetchStatus: () => Promise<T>;
   extractStatus: (response: T) => string | undefined;
   timeoutS: number;
   pollIntervalS: number;
   pollMaxIntervalS: number;
-  terminalStates?: ReadonlySet<string>;
+  /** Statuses that end the wait. Each caller passes its own: the status
+   * vocabularies differ between services. */
+  terminalStates: ReadonlySet<string>;
   tolerate404?: boolean;
   identifier?: string;
   timeoutContext?: (last: T | undefined) => string;
@@ -43,7 +39,7 @@ export async function waitForTerminalStatus<T>(opts: WaitOptions<T>): Promise<T>
     timeoutS,
     pollIntervalS,
     pollMaxIntervalS,
-    terminalStates = DEFAULT_TERMINAL_STATES,
+    terminalStates,
     tolerate404 = true,
     identifier = "<unknown>",
     timeoutContext,

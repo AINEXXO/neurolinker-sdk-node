@@ -51,7 +51,7 @@ export class TracksResource {
   ) {}
 
   /**
-   * POST /v1/eval/tracks — create a track (a long-lived container for continuous
+   * POST /v1/eval/tracks - create a track (a long-lived container for continuous
    * evaluation of a production RAG). `name` is 1-200 characters; `scope`
    * defaults to `"queries_and_retrievals"` on the server. Returns the body
    * carrying `track_uid` (keep it: it's what you pass to `instrument`).
@@ -79,7 +79,7 @@ export class TracksResource {
     });
   }
 
-  /** GET /v1/eval/tracks — all the caller's tracks (active + disabled), each
+  /** GET /v1/eval/tracks - all the caller's tracks (active + disabled), each
    * carrying its `active` flag and `scope`. */
   async list(): Promise<Record<string, unknown>> {
     return await fetchJson<Record<string, unknown>>({
@@ -91,7 +91,7 @@ export class TracksResource {
   }
 
   /**
-   * PATCH /v1/eval/tracks/{trackUid} — change `active` and/or `scope` in one
+   * PATCH /v1/eval/tracks/{trackUid} - change `active` and/or `scope` in one
    * call (at least one is required). While disabled, ingest refuses the
    * track's traces and the evaluator skips it; the historical records stay
    * readable. A new scope applies to traces evaluated from then on. Returns
@@ -143,7 +143,7 @@ export class QueriesResource {
     private readonly timeoutS: number,
   ) {}
 
-  /** GET /v1/eval/tracks/{trackUid}/queries — per-query rows, most recent first.
+  /** GET /v1/eval/tracks/{trackUid}/queries - per-query rows, most recent first.
    * `limit` is 1-500 (default 100). */
   async list(trackUid: string, opts?: { limit?: number }): Promise<Record<string, unknown>> {
     requireTrackUid(trackUid);
@@ -156,7 +156,7 @@ export class QueriesResource {
     });
   }
 
-  /** GET /v1/eval/tracks/{trackUid}/queries/{traceId} — drill-down for one query. */
+  /** GET /v1/eval/tracks/{trackUid}/queries/{traceId} - drill-down for one query. */
   async get(trackUid: string, traceId: string): Promise<Record<string, unknown>> {
     if (!trackUid || !traceId) {
       throw new NeuroLinkerConfigError("trackUid and traceId must be non-empty.");
@@ -177,7 +177,7 @@ export class RetrievalsResource {
     private readonly timeoutS: number,
   ) {}
 
-  /** GET /v1/eval/tracks/{trackUid}/retrievals — per-search rows, most recent
+  /** GET /v1/eval/tracks/{trackUid}/retrievals - per-search rows, most recent
    * first. `limit` is 1-500 (default 100). */
   async list(trackUid: string, opts?: { limit?: number }): Promise<Record<string, unknown>> {
     requireTrackUid(trackUid);
@@ -190,7 +190,7 @@ export class RetrievalsResource {
     });
   }
 
-  /** GET /v1/eval/tracks/{trackUid}/retrievals/{spanId} — one search with its
+  /** GET /v1/eval/tracks/{trackUid}/retrievals/{spanId} - one search with its
    * judged documents. */
   async get(trackUid: string, spanId: string): Promise<Record<string, unknown>> {
     if (!trackUid || !spanId) {

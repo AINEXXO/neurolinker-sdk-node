@@ -71,3 +71,21 @@ describe("e2e management - bucket rename and document removal", () => {
     }
   });
 });
+
+describe("e2e management - external keys", () => {
+  it.skipIf(!TOKEN)("lists saved keys and deletes a missing key idempotently", async () => {
+    const client = NeuroLinker.fromEnv();
+
+    const listed = await client.management.externalKeys.list();
+    const keys = (listed as any).keys;
+    expect(Array.isArray(keys)).toBe(true);
+    for (const key of keys as Array<Record<string, unknown>>) {
+      expect(typeof key.name).toBe("string");
+      expect(["vector_db", "embedding"]).toContain(key.kind);
+    }
+
+    // Never touch a real key: delete a name that cannot exist (204, idempotent).
+    const missing = uniqueName("sdk-e2e-missing-key");
+    await expect(client.management.externalKeys.delete(missing)).resolves.toBeUndefined();
+  });
+});

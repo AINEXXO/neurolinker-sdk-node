@@ -125,7 +125,7 @@ The SDK groups the API into six modules reachable as attributes on the client:
 | Module | Purpose |
 |---|---|
 | `extraction` | PDF extraction — full and field-based |
-| `management` | Bucket CRUD |
+| `management` | Bucket CRUD and saved third-party keys |
 | `chunking` | Chunking jobs |
 | `embedding` | Embedding jobs |
 | `vectorStore` | Vector-store collections and load jobs |
@@ -252,7 +252,7 @@ Some retrieval methods accept an optional filter to keep only specific kinds of 
 
 ## Management
 
-CRUD for **buckets**, the persistent containers that hold extracted documents for chunking, embedding, and vector-store jobs. Those modules always read from a `bucket_uid`, never from raw extraction request UIDs - create a bucket once, attach extraction outputs to it with `buckets.addSources`, and reuse it across runs.
+CRUD for **buckets**, the persistent containers that hold extracted documents for chunking, embedding, and vector-store jobs, plus the saved third-party keys. Those modules always read from a `bucket_uid`, never from raw extraction request UIDs - create a bucket once, attach extraction outputs to it with `buckets.addSources`, and reuse it across runs.
 
 - `client.management.buckets.create({ name: "my-bucket" })`
 Create a new bucket. The name must be 1-200 characters, not blank, without control characters.
@@ -274,6 +274,12 @@ Attach extraction request UIDs (and optionally specific document UIDs) to a buck
 
 - `client.management.buckets.removeDocument(bucketUid, { requestUid, docUid })`
 Unlink one document from a bucket; the extraction itself is kept. A source left with no document is dropped, and removing a document the bucket does not hold changes nothing. Returns `void`. If the document's source was added without `docUids` and its extraction has not registered every document yet, the call fails with `NeuroLinkerAPIError` status `409`: retry once the extraction has finished.
+
+- `client.management.externalKeys.list()`
+List the third-party keys NeuroLinker saved for you when you passed them on a job (vector DB keys, embedding provider keys): `{ keys: [{ name, kind, service, vector_field, created_at, updated_at }] }`, where `kind` is `"vector_db"` or `"embedding"`. Key values are never returned.
+
+- `client.management.externalKeys.delete(name)`
+Delete a saved key (and every version of it) by its `name` from `list()`. Idempotent: deleting a key that is already gone also succeeds. A run still waiting to use the key fails with a message that it was deleted.
 
 ## Chunking
 

@@ -143,8 +143,13 @@ PDF processing — full extraction or schema-based field extraction. The two pip
 
 Both reserve credits at submit time on a per-page basis (see the platform documentation for pricing).
 
-- `client.extraction.extract({ documents?, urls?, alias?, description?, enrichmentMode?, tableReread? })`
-Submit a full-extraction job. Provide **either** `documents: [{ filename: "file.pdf", content: <Buffer> }]` (local PDF) **or** `urls: ["https://..."]` (PDF URLs). The two are mutually exclusive - exactly one is required. Optional `enrichmentMode` is `"base"`, the default and only mode: one model call per content type per page writes a description of each picture and table. Optional `tableReread` (server default `true`) re-reads every page that has a table or a chart with a large vision model and keeps its reading of those tables and chart data: more accurate, slower (one extra model call per such page) and more costly. `false` keeps the layout model's reading.
+- `client.extraction.extract({ documents?, urls?, alias?, description?, enrichmentMode?, tableReread?, tableRereadMode? })`
+Submit a full-extraction job. Provide **either** `documents: [{ filename: "file.pdf", content: <Buffer> }]` (local PDF) **or** `urls: ["https://..."]` (PDF URLs). The two are mutually exclusive - exactly one is required. Optional `enrichmentMode` is `"base"`, the default and only mode: one model call per content type per page writes a description of each picture and table. Optional `tableReread` (server default `true`) re-reads every page that has a table or a chart with a large vision model and keeps its reading of those tables and chart data: more accurate, slower (one extra model call per such page) and more costly. `false` keeps the layout model's reading. Optional `tableRereadMode` refines `tableReread` (exported type `TableRereadMode`):
+  - `"off"` - no re-read; the layout model's reading is kept.
+  - `"standard"` - every page with a table or a chart is re-read by a large vision model (what `tableReread: true` runs).
+  - `"max"` - every page with a table is re-read whole by a stronger vision model, with the standard model covering what it leaves unread or taking over if it fails; pages with charts only get the standard re-read. Best for dense or complex tables (many rows, merged or nested headers). Slower than standard, and may be billed differently from standard.
+
+  Omit `tableRereadMode` to let `tableReread` decide (`"standard"` when true, `"off"` when false). `tableReread: false` combined with a mode other than `"off"` is rejected before the request is sent.
 
 - `client.extraction.extractFields({ jsonSchema, documents?, urls?, alias?, description? })`
 Submit a field-extraction job. `jsonSchema` is required and must follow JSON Schema Draft 7 (supported subset). Provide **either** `documents: [{ filename: "file.pdf", content: <Buffer> }]` (local PDFs) **or** `urls: ["https://..."]` (PDF URLs). Same XOR rule as `extract`. Example:

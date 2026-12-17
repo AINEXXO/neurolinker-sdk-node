@@ -4,6 +4,7 @@ export {
   type DocumentUpload,
   type EnrichmentMode,
   type MarkdownFieldExtractionArgs,
+  type TableRereadMode,
 } from "./extract.js";
 export { ExtractionModule } from "./module.js";
 export { StatusResource } from "./status.js";

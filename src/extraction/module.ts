@@ -4,6 +4,7 @@ import {
   DocumentUpload,
   EnrichmentMode,
   ExtractResource,
+  TableRereadMode,
   type MarkdownFieldExtractionArgs,
 } from "./extract.js";
 import { extractStatus, extractionTimeoutSuffix } from "./helpers.js";
@@ -64,6 +65,14 @@ export class ExtractionModule {
      * (server default true). `false` keeps the layout model's reading:
      * faster and cheaper, less accurate on tables and charts. */
     tableReread?: boolean;
+    /** Refines `tableReread` (omit to let `tableReread` decide: `"standard"`
+     * when true, `"off"` when false). `"off"`: no re-read. `"standard"`: every
+     * page with a table or a chart is re-read by a large vision model.
+     * `"max"`: every page with a table is re-read whole by a stronger vision
+     * model, best for dense or complex tables; slower, and may be billed
+     * differently from standard. With `tableReread: false` only `"off"` is
+     * allowed. */
+    tableRereadMode?: TableRereadMode;
   }): Promise<Record<string, unknown>> {
     return await this._extract.extract(args);
   }

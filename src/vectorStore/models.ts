@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { NeuroLinkerConfigError } from "../errors.js";
 
 /**
  * Abstract scalar dtypes: `date` is an ISO `YYYY-MM-DD` date, `array` a list
@@ -85,23 +86,62 @@ export const CollectionSchema = z
     }
   });
 
+/** Vector databases the API can load into. */
+export const VectorDBProvider = z.enum(["milvus", "pinecone", "qdrant"]);
+export type VectorDBProvider = z.infer<typeof VectorDBProvider>;
+
+/**
+ * Connection to your vector database. `uri` is the cluster endpoint;
+ * `provider` is detected from its domain when omitted. `namespace` is the
+ * Milvus database or the Pinecone namespace (Qdrant: leave it empty).
+ */
 export const VectorDBConfig = z
   .object({
     uri: z.string().min(1, "uri cannot be empty"),
+    provider: VectorDBProvider.optional(),
     apiKey: z.string().optional(),
+    namespace: z.string().optional(),
     timeout: z.number().int().default(300),
   })
   .strict();
 
+/** Record keys that no longer exist, with what to map instead (same messages
+ * as the API). */
+const REMOVED_RECORD_SOURCES: ReadonlyMap<string, string> = new Map([
+  ["item_content", "'item_content' was removed: map 'chunk_content', the text an LLM reads."],
+  ["item_token_count", "'item_token_count' was removed: map 'chunk_token_count'."],
+  [
+    "embedding_items.content",
+    "'embedding_items.content' was removed: map 'content', the text an LLM reads.",
+  ],
+  ["embedding_items.token_count", "'embedding_items.token_count' was removed: map 'token_count'."],
+]);
+
+/**
+ * How one collection field is filled from the loaded records. `name` is the
+ * field in the collection; `source` is a record key: `item_*` (the embedded
+ * item), `chunk_*` (its chunk), `meta_*` (document metadata) or a vector name,
+ * or the same as a dotted path (`embedding_items.id`, `content`,
+ * `metadata.<field>`, `embedding_items.vectors.<name>`).
+ */
 export const FieldMapping = z
   .object({
     name: z.string().min(1, "must be a non-empty string"),
-    source: z.string().min(1, "must be a non-empty string"),
-    /** Optional scalar dtype of the target field. When set, values are
-     * converted to it the same way for every provider (dates to YYYY-MM-DD,
-     * arrays to a list of text, ...); a value that cannot be converted is
-     * stored as an empty field. */
-    dtype: ScalarDType.optional(),
+    source: z
+      .string()
+      .min(1, "must be a non-empty string")
+      .superRefine((source, ctx) => {
+        const removed = REMOVED_RECORD_SOURCES.get(source);
+        if (removed !== undefined) {
+          ctx.addIssue({ code: z.ZodIssueCode.custom, message: removed });
+        }
+      }),
+    /** Optional dtype of the target field. A scalar dtype turns on value
+     * conversion, the same for every provider (dates to YYYY-MM-DD, arrays to
+     * a list of text, ...); a value that cannot be converted is stored as an
+     * empty field. `dense_vector` / `sparse_vector` may be set on vector
+     * fields. */
+    dtype: DType.optional(),
   })
   .strict();
 
@@ -142,17 +182,40 @@ export function toVectorDBConfigPayload(
   parsed: z.infer<typeof VectorDBConfig>,
 ): Record<string, unknown> {
   const out: Record<string, unknown> = {
-    uri: parsed.uri,
+    endpoint: parsed.uri,
     timeout: parsed.timeout,
   };
+  if (parsed.provider !== undefined) out.provider = parsed.provider;
   if (parsed.apiKey !== undefined) out.api_key = parsed.apiKey;
+  if (parsed.namespace) out.namespace = parsed.namespace;
   return out;
+}
+
+/**
+ * The database/namespace of a call: `vectorDbConfig.namespace`, or the older
+ * `database` argument. Giving both with different values is an error.
+ */
+export function resolveNamespace(
+  parsed: z.infer<typeof VectorDBConfig>,
+  database: string | undefined,
+): z.infer<typeof VectorDBConfig> {
+  const namespace = parsed.namespace || "";
+  const legacy = database || "";
+  if (namespace && legacy && namespace !== legacy) {
+    throw new NeuroLinkerConfigError(
+      `Give the database once: vectorDbConfig.namespace is '${namespace}' but database is '${legacy}'.`,
+    );
+  }
+  return { ...parsed, namespace: namespace || legacy || undefined };
 }
 
 export function toFieldMappingPayload(
   parsed: z.infer<typeof FieldMapping>,
 ): Record<string, unknown> {
-  const out: Record<string, unknown> = { name: parsed.name, source: parsed.source };
+  const out: Record<string, unknown> = {
+    destination_field: parsed.name,
+    source_field: parsed.source,
+  };
   if (parsed.dtype !== undefined) out.dtype = parsed.dtype;
   return out;
 }

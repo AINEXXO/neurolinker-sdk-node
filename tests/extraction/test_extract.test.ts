@@ -35,7 +35,7 @@ describe("extraction.extract — mocks", () => {
       urls: ["https://example.com/report.pdf"],
       alias: "test-alias",
       description: "test desc",
-      enrichmentMode: "turbo",
+      enrichmentMode: "base",
     });
 
     const body = decodeURIComponent(captured.body!);
@@ -44,8 +44,7 @@ describe("extraction.extract — mocks", () => {
     expect(body).toContain("https://example.com/report.pdf");
     expect(body).toContain("test-alias");
     expect(body).toContain("test desc");
-    expect(body).toContain("enrichment_mode");
-    expect(body).toContain("turbo");
+    expect(body).toContain('"enrichment_mode":"base"');
     expect((resp as any).request_uid).toBe("req-1");
   });
 
@@ -112,6 +111,15 @@ describe("extraction.extract — mocks", () => {
         tableReread: "no" as never,
       }),
     ).rejects.toThrow("tableReread must be a boolean");
+  });
+
+  it("rejects the removed enrichmentMode turbo, listing the allowed modes", async () => {
+    await expect(
+      makeClient().extraction.extract({
+        urls: ["https://example.com/report.pdf"],
+        enrichmentMode: "turbo" as never,
+      }),
+    ).rejects.toThrow('enrichmentMode must be one of ["base"], got "turbo".');
   });
 
   it("rejects invalid enrichmentMode", async () => {

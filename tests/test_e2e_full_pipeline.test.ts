@@ -178,7 +178,7 @@ describe("e2e full pipeline — extraction → bucket → chunking → embedding
 
         const fieldMappings: FieldMappingInput[] = [
           { name: "chunk_id", source: "item_id" },
-          { name: "content", source: "item_content" },
+          { name: "content", source: "chunk_content" },
           { name: "text_dense", source: "text_dense_e2e" },
         ];
         const loadSubmit = await client.vectorStore.jobs.create({

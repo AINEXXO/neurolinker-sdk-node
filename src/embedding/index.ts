@@ -1,8 +1,11 @@
 export {
   Content,
+  EMBEDDING_INPUTS,
+  EmbeddingContentType,
   EmbeddingVector,
   contentToPayload,
   type ContentInput,
+  type EmbeddingInput,
   type EmbeddingVectorInput,
 } from "./models.js";
 export { EmbeddingModule } from "./module.js";

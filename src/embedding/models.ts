@@ -3,11 +3,31 @@ import { z } from "zod";
 // Vector field names may not start with these: the API keeps them for the
 // record's own fields (item_*, chunk_*) and document metadata (meta_*).
 const RESERVED_VECTOR_PREFIXES = ["item_", "chunk_", "meta_"] as const;
-const ALLOWED_INPUTS_BY_CONTENT_TYPE = {
-  text: new Set(["content", "header_path"]),
-  image: new Set(["description", "extracted_text", "image_base64", "legend", "header_path"]),
-  table: new Set(["content", "description", "data", "legend", "header_path"]),
-} as const;
+// Chunk fields a load can map by their bare name (`content`, `pages`, ...),
+// so a vector may not be named like one of them either.
+const CHUNK_RECORD_FIELDS: ReadonlySet<string> = new Set([
+  "id",
+  "content",
+  "header_path",
+  "file_name",
+  "pages",
+  "document_id",
+  "token_count",
+  "chunk_index",
+]);
+
+/** Item types of a chunk, each embedded by its own `Content` blocks. */
+export const EmbeddingContentType = z.enum(["text", "table", "chart", "image"]);
+export type EmbeddingContentType = z.infer<typeof EmbeddingContentType>;
+
+/**
+ * Every item type takes the same inputs: the item's `content` and
+ * `description`, and the chunk's `header_path`. A text item has no
+ * description, so that input adds nothing to a text vector.
+ */
+export const EMBEDDING_INPUTS = ["content", "description", "header_path"] as const;
+export type EmbeddingInput = (typeof EMBEDDING_INPUTS)[number];
+const ALLOWED_INPUTS: ReadonlySet<string> = new Set(EMBEDDING_INPUTS);
 
 // Typed vector options and their wire names. Any other key is a provider
 // parameter (e.g. `dimensions`) and is sent exactly as written.
@@ -32,12 +52,20 @@ const WIRE_TO_CAMEL: ReadonlyMap<string, string> = new Map(
 export const EmbeddingVector = z
   .object({
     vectorType: z.enum(["dense", "sparse"]),
-    fieldName: z.string().refine((v) => {
-      for (const reserved of RESERVED_VECTOR_PREFIXES) {
-        if (v.startsWith(reserved)) return false;
+    fieldName: z.string().superRefine((v, ctx) => {
+      const reserved = RESERVED_VECTOR_PREFIXES.find((prefix) => v.startsWith(prefix));
+      if (reserved !== undefined) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: `fieldName cannot start with '${reserved}' - reserved namespace for internal fields. Got: '${v}'`,
+        });
+      } else if (CHUNK_RECORD_FIELDS.has(v)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: `fieldName '${v}' is reserved for chunk record fields and cannot be used as a vector name.`,
+        });
       }
-      return true;
-    }, `fieldName cannot start with reserved prefixes (${RESERVED_VECTOR_PREFIXES.join(", ")})`),
+    }),
     modelName: z.string(),
     apiKey: z.string().optional(),
     batchSize: z.number().int().positive().optional(),
@@ -58,23 +86,26 @@ export const EmbeddingVector = z
     }
   });
 
+/**
+ * One embedding block: the item type to embed, the `inputs` its vectors are
+ * computed from (any of `content`, `description`, `header_path`) and the
+ * vectors to compute.
+ */
 export const Content = z
   .object({
-    contentType: z.enum(["text", "image", "table"]),
+    contentType: EmbeddingContentType,
     inputs: z.array(z.string()).min(1, "inputs must contain at least one field"),
     vectors: z.array(EmbeddingVector).min(1),
   })
   .strict()
   .superRefine((value, ctx) => {
-    const allowed = ALLOWED_INPUTS_BY_CONTENT_TYPE[value.contentType];
-    for (const input of value.inputs) {
-      if (!allowed.has(input as never)) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          path: ["inputs"],
-          message: `Invalid input '${input}' for contentType '${value.contentType}'. Allowed inputs: ${Array.from(allowed).join(", ")}`,
-        });
-      }
+    const invalid = Array.from(new Set(value.inputs.filter((i) => !ALLOWED_INPUTS.has(i)))).sort();
+    if (invalid.length > 0) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["inputs"],
+        message: `Invalid inputs for contentType '${value.contentType}': ${invalid.join(", ")}. Allowed inputs: ${[...EMBEDDING_INPUTS].sort().join(", ")}`,
+      });
     }
   });
 

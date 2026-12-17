@@ -57,6 +57,8 @@ export class ExtractionModule {
     urls?: string[];
     alias?: string;
     description?: string;
+    /** `"base"` (server default, the only mode): one model call per content
+     * type per page describes each picture and table. */
     enrichmentMode?: EnrichmentMode;
     /** Re-read pages with tables or charts with a large vision model
      * (server default true). `false` keeps the layout model's reading:

@@ -86,12 +86,46 @@ describe("vectorStore.collections.create", () => {
         ],
       },
       vector_db_config: {
-        uri: "https://your-cluster.zilliz.com",
+        endpoint: "https://your-cluster.zilliz.com",
         timeout: 300,
         api_key: "sk-1",
+        namespace: "main",
       },
-      database: "main",
     });
+  });
+
+  it("sends provider and namespace from vectorDbConfig", async () => {
+    let received: any;
+    server.use(
+      http.post(`${BASE_URL}/v1/vector-store/collections`, async ({ request }) => {
+        received = await request.json();
+        return HttpResponse.json({ success: true });
+      }),
+    );
+    await makeClient().vectorStore.collections.create({
+      collection: validCollection,
+      vectorDbConfig: { ...validVdb, provider: "milvus", namespace: "docs" },
+    });
+    expect(received.vector_db_config).toEqual({
+      endpoint: validVdb.uri,
+      provider: "milvus",
+      timeout: 300,
+      api_key: "sk-1",
+      namespace: "docs",
+    });
+    expect(received).not.toHaveProperty("database");
+  });
+
+  it("rejects database and vectorDbConfig.namespace with different values", async () => {
+    await expect(
+      makeClient().vectorStore.collections.create({
+        collection: validCollection,
+        vectorDbConfig: { ...validVdb, namespace: "docs" },
+        database: "main",
+      }),
+    ).rejects.toThrow(
+      "Give the database once: vectorDbConfig.namespace is 'docs' but database is 'main'.",
+    );
   });
 
   it("rejects invalid collection (dense_vector without dim)", async () => {
@@ -127,11 +161,11 @@ describe("vectorStore.collections.create", () => {
 describe("vectorStore.jobs", () => {
   const validMappings = [
     { name: "chunk_id", source: "item_id" },
-    { name: "content", source: "item_content" },
+    { name: "content", source: "chunk_content" },
     { name: "text_dense", source: "text_dense" },
   ];
 
-  it("create posts the snake_case payload", async () => {
+  it("create posts the v2 settings payload", async () => {
     let received: unknown;
     server.use(
       http.post(`${BASE_URL}/v1/vector-store/jobs`, async ({ request }) => {
@@ -148,15 +182,93 @@ describe("vectorStore.jobs", () => {
       vectorDbConfig: validVdb,
     });
     expect(resp).toEqual({ job_uid: "vload-1", status: "queued" });
-    expect((received as any).bucket_uid).toBe("b-1");
-    expect((received as any).collection_name).toBe("my_collection");
-    expect((received as any).field_mappings).toEqual(validMappings);
-    expect((received as any).vector_db_config).toEqual({
-      uri: validVdb.uri,
-      timeout: 300,
-      api_key: validVdb.apiKey,
+    expect(received).toEqual({
+      bucket_uid: "b-1",
+      settings: {
+        collection_name: "my_collection",
+        vector_db_config: {
+          endpoint: validVdb.uri,
+          timeout: 300,
+          api_key: validVdb.apiKey,
+        },
+        field_mappings: [
+          { destination_field: "chunk_id", source_field: "item_id" },
+          { destination_field: "content", source_field: "chunk_content" },
+          { destination_field: "text_dense", source_field: "text_dense" },
+        ],
+      },
     });
-    expect((received as any).database).toBe("");
+  });
+
+  it("create sends database as vector_db_config.namespace", async () => {
+    let received: any;
+    server.use(
+      http.post(`${BASE_URL}/v1/vector-store/jobs`, async ({ request }) => {
+        received = await request.json();
+        return HttpResponse.json({ job_uid: "vload-n", status: "pending" });
+      }),
+    );
+    await makeClient().vectorStore.jobs.create({
+      bucketUid: "b-1",
+      collectionName: "my_collection",
+      fieldMappings: validMappings,
+      vectorDbConfig: validVdb,
+      database: "main",
+    });
+    expect(received.settings.vector_db_config.namespace).toBe("main");
+    expect(received).not.toHaveProperty("database");
+  });
+
+  it("create accepts dotted v2 sources and vector dtypes", async () => {
+    let received: any;
+    server.use(
+      http.post(`${BASE_URL}/v1/vector-store/jobs`, async ({ request }) => {
+        received = await request.json();
+        return HttpResponse.json({ job_uid: "vload-d", status: "pending" });
+      }),
+    );
+    await makeClient().vectorStore.jobs.create({
+      bucketUid: "b-1",
+      collectionName: "my_collection",
+      fieldMappings: [
+        { name: "id", source: "embedding_items.id" },
+        { name: "text", source: "content" },
+        { name: "section", source: "header_path", dtype: "text" },
+        { name: "brand", source: "metadata.brand" },
+        { name: "text_dense", source: "embedding_items.vectors.text_dense", dtype: "dense_vector" },
+      ],
+      vectorDbConfig: validVdb,
+    });
+    expect(received.settings.field_mappings).toEqual([
+      { destination_field: "id", source_field: "embedding_items.id" },
+      { destination_field: "text", source_field: "content" },
+      { destination_field: "section", source_field: "header_path", dtype: "text" },
+      { destination_field: "brand", source_field: "metadata.brand" },
+      {
+        destination_field: "text_dense",
+        source_field: "embedding_items.vectors.text_dense",
+        dtype: "dense_vector",
+      },
+    ]);
+  });
+
+  it.each([
+    ["item_content", "'item_content' was removed: map 'chunk_content', the text an LLM reads."],
+    ["item_token_count", "'item_token_count' was removed: map 'chunk_token_count'."],
+    [
+      "embedding_items.content",
+      "'embedding_items.content' was removed: map 'content', the text an LLM reads.",
+    ],
+    ["embedding_items.token_count", "'embedding_items.token_count' was removed: map 'token_count'."],
+  ])("create rejects the removed source %s before sending", async (source, message) => {
+    await expect(
+      makeClient().vectorStore.jobs.create({
+        bucketUid: "b-1",
+        collectionName: "my_collection",
+        fieldMappings: [{ name: "x", source }],
+        vectorDbConfig: validVdb,
+      }),
+    ).rejects.toThrow(message);
   });
 
   it("create rejects empty bucketUid / collectionName", async () => {
@@ -227,10 +339,10 @@ describe("vectorStore.jobs", () => {
       ],
       vectorDbConfig: validVdb,
     });
-    expect(loadBody.field_mappings).toEqual([
-      { name: "chunk_id", source: "item_id" },
-      { name: "issue_date", source: "meta_issue_date", dtype: "date" },
-      { name: "tags", source: "meta_tags", dtype: "array" },
+    expect(loadBody.settings.field_mappings).toEqual([
+      { destination_field: "chunk_id", source_field: "item_id" },
+      { destination_field: "issue_date", source_field: "meta_issue_date", dtype: "date" },
+      { destination_field: "tags", source_field: "meta_tags", dtype: "array" },
     ]);
   });
 

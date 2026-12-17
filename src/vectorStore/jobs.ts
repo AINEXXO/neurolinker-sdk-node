@@ -7,6 +7,7 @@ import {
   FieldMappingInput,
   VectorDBConfig,
   VectorDBConfigInput,
+  resolveNamespace,
   toFieldMappingPayload,
   toVectorDBConfigPayload,
 } from "./models.js";
@@ -18,7 +19,7 @@ function buildLoadJobPayload(args: {
   collectionName: string;
   fieldMappings: FieldMappingInput[];
   vectorDbConfig: VectorDBConfigInput;
-  database: string;
+  database?: string;
 }): Record<string, unknown> {
   if (!args.bucketUid) {
     throw new NeuroLinkerConfigError("bucketUid must be a non-empty string.");
@@ -28,14 +29,18 @@ function buildLoadJobPayload(args: {
   }
 
   const fieldMappings = parseListOrThrow(FieldMapping, args.fieldMappings, "fieldMappings");
-  const vectorDbConfig = parseOrThrow(VectorDBConfig, args.vectorDbConfig, "vectorDbConfig");
+  const vectorDbConfig = resolveNamespace(
+    parseOrThrow(VectorDBConfig, args.vectorDbConfig, "vectorDbConfig"),
+    args.database,
+  );
 
   return {
     bucket_uid: args.bucketUid,
-    collection_name: args.collectionName,
-    field_mappings: fieldMappings.map(toFieldMappingPayload),
-    vector_db_config: toVectorDBConfigPayload(vectorDbConfig),
-    database: args.database || "",
+    settings: {
+      collection_name: args.collectionName,
+      vector_db_config: toVectorDBConfigPayload(vectorDbConfig),
+      field_mappings: fieldMappings.map(toFieldMappingPayload),
+    },
   };
 }
 
@@ -48,6 +53,11 @@ export class JobsResource {
     private readonly pollMaxIntervalS: number,
   ) {}
 
+  /**
+   * POST /v1/vector-store/jobs: load the bucket's embedded items into an
+   * existing collection, one record per item. `database` is the older name of
+   * `vectorDbConfig.namespace`; give at most one of them.
+   */
   async create(args: {
     bucketUid: string;
     collectionName: string;
@@ -55,13 +65,7 @@ export class JobsResource {
     vectorDbConfig: VectorDBConfigInput;
     database?: string;
   }): Promise<Record<string, unknown>> {
-    const payload = buildLoadJobPayload({
-      bucketUid: args.bucketUid,
-      collectionName: args.collectionName,
-      fieldMappings: args.fieldMappings,
-      vectorDbConfig: args.vectorDbConfig,
-      database: args.database ?? "",
-    });
+    const payload = buildLoadJobPayload(args);
 
     return await fetchJson({
       url: buildUrl(this.baseUrl, "/v1/vector-store/jobs"),

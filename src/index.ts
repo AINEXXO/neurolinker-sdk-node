@@ -12,6 +12,7 @@ export {
   type EnrichmentMode,
   type DocumentUpload,
   type MarkdownFieldExtractionArgs,
+  type TableRereadMode,
 } from "./extraction/index.js";
 
 // Chunking

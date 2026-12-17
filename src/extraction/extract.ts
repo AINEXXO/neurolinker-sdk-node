@@ -13,6 +13,20 @@ const VALID_ENRICHMENT_MODES = new Set<EnrichmentMode>(["base"]);
 // keys (same rule as the API).
 const RECORD_PREFIXES = ["item_", "chunk_", "meta_"] as const;
 
+/**
+ * How the tables and charts of a full extraction are re-read by a vision model:
+ * - `"off"`: no re-read; the layout model's reading is kept (fastest, cheapest).
+ * - `"standard"`: every page with a table or a chart is re-read by a large
+ *   vision model (what `tableReread: true` runs).
+ * - `"max"`: every page with a table is re-read whole by a stronger vision
+ *   model (the standard model covers what it leaves unread, or takes over if it
+ *   fails); pages with charts only get the standard re-read. Best for dense or
+ *   complex tables; slower, and may be billed differently from standard.
+ */
+export type TableRereadMode = "off" | "standard" | "max";
+
+const VALID_TABLE_REREAD_MODES = new Set<TableRereadMode>(["off", "standard", "max"]);
+
 interface FormPayloadFields {
   urls?: string[];
   alias?: string;
@@ -20,6 +34,7 @@ interface FormPayloadFields {
   jsonSchema?: Record<string, unknown>;
   enrichmentMode?: EnrichmentMode;
   tableReread?: boolean;
+  tableRereadMode?: TableRereadMode;
 }
 
 /** Arguments of `extractFieldsFromMarkdown`: exactly one of `documentIds`
@@ -104,6 +119,24 @@ function validateTableReread(tableReread: unknown): void {
   }
 }
 
+/**
+ * Validate `tableRereadMode` like the API does: a known value, and not a
+ * re-read mode when `tableReread` is `false` (only `"off"` agrees with it).
+ */
+function validateTableRereadMode(tableRereadMode: unknown, tableReread: unknown): void {
+  if (tableRereadMode === undefined) return;
+  if (!VALID_TABLE_REREAD_MODES.has(tableRereadMode as TableRereadMode)) {
+    throw new NeuroLinkerConfigError(
+      `tableRereadMode must be one of ${JSON.stringify(Array.from(VALID_TABLE_REREAD_MODES))}, got ${JSON.stringify(tableRereadMode)}.`,
+    );
+  }
+  if (tableReread === false && tableRereadMode !== "off") {
+    throw new NeuroLinkerConfigError(
+      `tableReread false cannot be combined with tableRereadMode ${JSON.stringify(tableRereadMode)}: omit tableReread or use tableRereadMode "off".`,
+    );
+  }
+}
+
 function validateMarkdownTargets(documentIds: unknown, bucketUid: unknown): void {
   if ((documentIds === undefined) === (bucketUid === undefined)) {
     throw new NeuroLinkerConfigError(
@@ -129,6 +162,7 @@ function encodeFormPayload(fields: FormPayloadFields): string {
   if (fields.jsonSchema !== undefined) payload.json_schema = fields.jsonSchema;
   if (fields.enrichmentMode !== undefined) payload.enrichment_mode = fields.enrichmentMode;
   if (fields.tableReread !== undefined) payload.table_reread = fields.tableReread;
+  if (fields.tableRereadMode !== undefined) payload.table_reread_mode = fields.tableRereadMode;
   return JSON.stringify(payload);
 }
 
@@ -155,12 +189,14 @@ export class ExtractResource {
     description?: string;
     enrichmentMode?: EnrichmentMode;
     tableReread?: boolean;
+    tableRereadMode?: TableRereadMode;
   }): Promise<Record<string, unknown>> {
     const hasDocs = !!args.documents && args.documents.length > 0;
     const hasUrls = !!args.urls && args.urls.length > 0;
     validateSubmitModes({ hasDocs, hasUrls, methodLabel: "extract" });
     validateEnrichmentMode(args.enrichmentMode);
     validateTableReread(args.tableReread);
+    validateTableRereadMode(args.tableRereadMode, args.tableReread);
 
     const url = buildUrl(this.baseUrl, "/v1/extract");
     const fd = new FormData();
@@ -172,6 +208,7 @@ export class ExtractResource {
         description: args.description,
         enrichmentMode: args.enrichmentMode,
         tableReread: args.tableReread,
+        tableRereadMode: args.tableRereadMode,
       }),
     );
     if (hasDocs) appendDocuments(fd, args.documents!);

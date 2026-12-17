@@ -12,6 +12,8 @@ jobs:
   release:
     runs-on: ubuntu-latest
     environment: prod
+    env:
+      NEUROLINKER_E2E_TIMEOUT_S: ${{ vars.NEUROLINKER_E2E_TIMEOUT_S || 600 }}
 
     permissions:
       contents: write
@@ -56,7 +58,7 @@ jobs:
           EOF
 
       - name: Run tests
-        run: npx vitest run --testTimeout $(( ${{ vars.NEUROLINKER_E2E_TIMEOUT_S }} * 1000 ))
+        run: npx vitest run --testTimeout $(( NEUROLINKER_E2E_TIMEOUT_S * 1000 ))
 
       - name: Determine version
         id: get_version

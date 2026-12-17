@@ -11,6 +11,8 @@ jobs:
   tests:
     runs-on: ubuntu-latest
     environment: dev
+    env:
+      NEUROLINKER_E2E_TIMEOUT_S: ${{ vars.NEUROLINKER_E2E_TIMEOUT_S || 600 }}
 
     steps:
       - name: Checkout repository
@@ -37,4 +39,4 @@ jobs:
           EOF
 
       - name: Run tests
-        run: npx vitest run --testTimeout $(( ${{ vars.NEUROLINKER_E2E_TIMEOUT_S }} * 1000 ))
+        run: npx vitest run --testTimeout $(( NEUROLINKER_E2E_TIMEOUT_S * 1000 ))

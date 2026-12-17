@@ -1,6 +1,14 @@
 // tests/e2e_helpers.ts
 import { readFile } from "node:fs/promises";
+import { inject } from "vitest";
 import { NeuroLinker } from "../src/index.js";
+import type { LiveState } from "./live_support.js";
+
+/**
+ * The shared extraction and per-run buckets from tests/live_setup.ts, or null
+ * when the live variables are not set (live tests then skip).
+ */
+export const LIVE: LiveState | null = inject("live") ?? null;
 
 export const TOKEN = process.env.NEUROLINKER_API_KEY;
 export const PDF_URL = process.env.NEUROLINKER_TEST_PDF_URL;

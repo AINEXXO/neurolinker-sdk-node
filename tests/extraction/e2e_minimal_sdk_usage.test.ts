@@ -1,25 +1,16 @@
 import { describe, expect, it } from "vitest";
-import {
-  buildClientFromEnv,
-  extractRequestUid,
-  extractDocumentIdsFromRequestStatus,
-  TOKEN,
-  PDF_URL,
-} from "../e2e_helpers.js";
+import { extractDocumentIds } from "../../src/index.js";
+import { LIVE, buildClientFromEnv } from "../e2e_helpers.js";
 
+// tests/live_setup.ts submits the shared extraction through the same helpers;
+// this test runs the wait-and-read half of the minimal flow on it.
 describe("e2e minimal sdk usage", () => {
-  it.skipIf(!TOKEN || !PDF_URL)("runs a minimal end-to-end flow", async () => {
+  it.skipIf(!LIVE)("runs a minimal end-to-end flow", async () => {
     const client = buildClientFromEnv();
 
-    const extractResp = await client.extraction.extract({
-      urls: [PDF_URL!],
-      alias: "sdk-minimal-e2e",
-    });
-    const requestUid = extractRequestUid(extractResp);
-
-    const statusResp = await client.extraction.waitForRequest(requestUid);
-    const documentIds = extractDocumentIdsFromRequestStatus(statusResp);
-    expect(documentIds.length).toBeGreaterThan(0);
+    const statusResp = await client.extraction.waitForRequest(LIVE!.requestUid);
+    const documentIds = extractDocumentIds(statusResp);
+    expect([...documentIds].sort()).toEqual([...LIVE!.documentIds].sort());
 
     const docsJson = await client.extraction.documents.json(documentIds);
     expect((docsJson as any).success).toBe(true);

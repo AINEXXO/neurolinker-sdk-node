@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { NeuroLinker, NeuroLinkerAPIError } from "../src/index.js";
+import { LIVE } from "./e2e_helpers.js";
 
 // Smoke E2E: prove ingress + auth + per-module routing are all wired correctly
 // against the real backend. Each module is exercised with a known-non-existent
@@ -9,7 +10,8 @@ import { NeuroLinker, NeuroLinkerAPIError } from "../src/index.js";
 
 const TOKEN = process.env.NEUROLINKER_API_KEY;
 const BASE_URL = process.env.NEUROLINKER_BASE_URL;
-const BUCKET_UID = process.env.NEUROLINKER_TEST_BUCKET_UID;
+// Any bucket the token owns: the job routes answer 404 for a missing job in it.
+const BUCKET_UID = LIVE?.buckets.vector;
 
 const FAKE_UID = "00000000-0000-0000-0000-000000000000";
 

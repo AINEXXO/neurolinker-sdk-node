@@ -1,40 +1,27 @@
 import { describe, expect, it } from "vitest";
-import {
-  buildClientFromEnv,
-  extractRequestUid,
-  extractDocumentIdsFromRequestStatus,
-  TOKEN,
-  PDF_URL,
-} from "../e2e_helpers.js";
+import { LIVE, buildClientFromEnv } from "../e2e_helpers.js";
+
+function expectZipUrl(payload: any) {
+  expect(payload.success).toBe(true);
+  expect(typeof payload.url).toBe("string");
+  expect(String(payload.url).startsWith("http")).toBe(true);
+}
 
 describe("e2e make-zip", () => {
-  it.skipIf(!TOKEN || !PDF_URL)("creates zip urls for job and single document", async () => {
+  it.skipIf(!LIVE)("creates zip urls for job and single document", async () => {
+    const { requestUid, documentIds } = LIVE!;
     const client = buildClientFromEnv();
 
-    const extractResp = await client.extraction.extract({
-      urls: [PDF_URL!],
-      alias: "sdk-e2e-makezip-async",
-    });
-    const requestUid = extractRequestUid(extractResp);
-
-    const statusResp = await client.extraction.waitForRequest(requestUid);
-    const docIds = extractDocumentIdsFromRequestStatus(statusResp);
-    expect(docIds.length).toBeGreaterThan(0);
-
     const jobZip = await client.extraction.makeZip({ jobUid: requestUid, localImages: true });
-    expect((jobZip as any).success).toBe(true);
-    expect(typeof (jobZip as any).url).toBe("string");
-    expect(String((jobZip as any).url).startsWith("http")).toBe(true);
-    console.log(`[ASYNC] Job ZIP URL: ${(jobZip as any).url}`);
+    expectZipUrl(jobZip);
+    console.log(`Job ZIP URL: ${(jobZip as any).url}`);
 
     const docZip = await client.extraction.makeZip({
       jobUid: requestUid,
-      documentUid: docIds[0],
+      documentUid: documentIds[0],
       contentTypes: ["text"],
     });
-    expect((docZip as any).success).toBe(true);
-    expect(typeof (docZip as any).url).toBe("string");
-    expect(String((docZip as any).url).startsWith("http")).toBe(true);
-    console.log(`[ASYNC] Document ZIP URL (document_id=${docIds[0]}): ${(docZip as any).url}`);
+    expectZipUrl(docZip);
+    console.log(`Document ZIP URL (document_id=${documentIds[0]}): ${(docZip as any).url}`);
   });
 });

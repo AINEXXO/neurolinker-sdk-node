@@ -8,11 +8,47 @@ on:
   workflow_dispatch: {}
 
 jobs:
-  tests:
+  # Every push and pull request, fork pull requests included: no secrets, no
+  # environment, no approval, no network.
+  unit:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Typecheck
+        run: npx tsc --noEmit
+
+      - name: Run unit tests
+        run: npm test
+
+  # Pushes to dev or main, and manual runs: the live tests against the dev
+  # deployment. They share one extraction per run (tests/live_setup.ts).
+  live:
+    if: github.event_name != 'pull_request'
+    needs: unit
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
     environment: dev
-    env:
-      NEUROLINKER_E2E_TIMEOUT_S: ${{ vars.NEUROLINKER_E2E_TIMEOUT_S || 600 }}
+    # Runs queue instead of overlapping on the shared dev backend. A newer
+    # pending run replaces an older pending one.
+    concurrency:
+      group: live-tests-dev
+      cancel-in-progress: false
 
     steps:
       - name: Checkout repository
@@ -28,15 +64,22 @@ jobs:
         run: npm ci
 
       - name: Create .env from GitHub secrets and variables
+        env:
+          NEUROLINKER_API_KEY: ${{ secrets.NEUROLINKER_API_KEY }}
+          NEUROLINKER_TEST_VECTOR_DB_API_KEY: ${{ secrets.NEUROLINKER_TEST_VECTOR_DB_API_KEY }}
+          NEUROLINKER_BASE_URL: ${{ vars.NEUROLINKER_BASE_URL }}
+          NEUROLINKER_TEST_PDF_URL: ${{ vars.NEUROLINKER_TEST_PDF_URL }}
+          NEUROLINKER_TEST_VECTOR_DB_URI: ${{ vars.NEUROLINKER_TEST_VECTOR_DB_URI }}
+          NEUROLINKER_E2E_TIMEOUT_S: ${{ vars.NEUROLINKER_E2E_TIMEOUT_S || 600 }}
         run: |
-          cat <<EOF > .env
-          NEUROLINKER_BASE_URL=${{ vars.NEUROLINKER_BASE_URL }}
-          NEUROLINKER_API_KEY=${{ secrets.NEUROLINKER_API_KEY }}
-          NEUROLINKER_TEST_PDF_URL=${{ vars.NEUROLINKER_TEST_PDF_URL }}
-          NEUROLINKER_TEST_BUCKET_UID=${{ vars.NEUROLINKER_TEST_BUCKET_UID }}
-          NEUROLINKER_TEST_VECTOR_DB_URI=${{ vars.NEUROLINKER_TEST_VECTOR_DB_URI }}
-          NEUROLINKER_TEST_VECTOR_DB_API_KEY=${{ secrets.NEUROLINKER_TEST_VECTOR_DB_API_KEY }}
-          EOF
+          {
+            printf 'NEUROLINKER_BASE_URL=%s\n' "$NEUROLINKER_BASE_URL"
+            printf 'NEUROLINKER_API_KEY=%s\n' "$NEUROLINKER_API_KEY"
+            printf 'NEUROLINKER_TEST_PDF_URL=%s\n' "$NEUROLINKER_TEST_PDF_URL"
+            printf 'NEUROLINKER_TEST_VECTOR_DB_URI=%s\n' "$NEUROLINKER_TEST_VECTOR_DB_URI"
+            printf 'NEUROLINKER_TEST_VECTOR_DB_API_KEY=%s\n' "$NEUROLINKER_TEST_VECTOR_DB_API_KEY"
+            printf 'NEUROLINKER_E2E_TIMEOUT_S=%s\n' "$NEUROLINKER_E2E_TIMEOUT_S"
+          } > .env
 
-      - name: Run tests
-        run: npx vitest run --testTimeout $(( NEUROLINKER_E2E_TIMEOUT_S * 1000 ))
+      - name: Run live tests
+        run: npm run test:live

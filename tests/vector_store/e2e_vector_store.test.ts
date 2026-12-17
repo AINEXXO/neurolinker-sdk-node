@@ -6,15 +6,18 @@ import {
   type VectorDBConfigInput,
 } from "../../src/index.js";
 import { waitForTerminalStatus } from "../../src/polling.js";
+import { LIVE } from "../e2e_helpers.js";
+import { EMBEDDING_FIELD } from "../live_support.js";
 
-const TOKEN = process.env.NEUROLINKER_API_KEY;
-const BUCKET_UID = process.env.NEUROLINKER_TEST_BUCKET_UID;
 const VECTOR_DB_URI = process.env.NEUROLINKER_TEST_VECTOR_DB_URI;
 const VECTOR_DB_API_KEY = process.env.NEUROLINKER_TEST_VECTOR_DB_API_KEY;
 const VECTOR_DIM = Number(process.env.NEUROLINKER_TEST_VECTOR_DIM || "1024");
 
-const RUN = !!(TOKEN && BUCKET_UID && VECTOR_DB_URI && VECTOR_DB_API_KEY);
+const RUN = !!(LIVE && VECTOR_DB_URI && VECTOR_DB_API_KEY);
 
+// Fixed name: the SDK cannot delete collections and the Zilliz free tier allows
+// five. Sharing it between concurrent runs is safe: each run loads its own
+// bucket, whose chunks have their own ids.
 const COLLECTION_NAME = "sdk_e2e_stable";
 
 function buildCollection(name: string): CollectionSchemaInput {
@@ -37,7 +40,7 @@ function buildFieldMappings(): FieldMappingInput[] {
   return [
     { name: "chunk_id", source: "item_id" },
     { name: "content", source: "chunk_content" },
-    { name: "text_dense", source: "text_dense_e2e" },
+    { name: "text_dense", source: EMBEDDING_FIELD },
   ];
 }
 
@@ -65,7 +68,7 @@ describe("e2e vector_store — full flow", () => {
       );
 
       const submit = await c.vectorStore.jobs.create({
-        bucketUid: BUCKET_UID!,
+        bucketUid: LIVE!.buckets.vector,
         collectionName: COLLECTION_NAME,
         fieldMappings: buildFieldMappings(),
         vectorDbConfig: buildVdbConfig(),
@@ -77,7 +80,7 @@ describe("e2e vector_store — full flow", () => {
 
       // Strict wait: only "completed" is acceptable.
       const final = await waitForTerminalStatus<Record<string, unknown>>({
-        fetchStatus: () => c.vectorStore.jobs.get(BUCKET_UID!, jobUid),
+        fetchStatus: () => c.vectorStore.jobs.get(LIVE!.buckets.vector, jobUid),
         extractStatus: (r) => {
           const s = (r as Record<string, unknown>).status;
           return typeof s === "string" ? s : undefined;

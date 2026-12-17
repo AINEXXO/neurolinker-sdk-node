@@ -1,51 +1,15 @@
 import { describe, expect, it } from "vitest";
-import {
-  NeuroLinker,
-  type ContentInput,
-} from "../../src/index.js";
+import { NeuroLinker } from "../../src/index.js";
 import { waitForTerminalStatus } from "../../src/polling.js";
-
-const TOKEN = process.env.NEUROLINKER_API_KEY;
-const BUCKET_UID = process.env.NEUROLINKER_TEST_BUCKET_UID;
-
-interface BackendModel {
-  name: string;
-  vector_types?: string[];
-}
-
-function pickTextDenseModel(payload: Record<string, unknown>): BackendModel {
-  const models = payload.models as BackendModel[] | undefined;
-  if (!Array.isArray(models) || models.length === 0) {
-    throw new Error(`No internal embedding models returned: ${JSON.stringify(payload)}`);
-  }
-  const found = models.find((m) => (m.vector_types ?? []).includes("dense"));
-  if (!found) {
-    throw new Error(`No model with 'dense' vector_types in: ${JSON.stringify(models)}`);
-  }
-  return found;
-}
-
-function buildEmbeddings(model: BackendModel): ContentInput[] {
-  return [
-    {
-      contentType: "text",
-      inputs: ["content"],
-      vectors: [
-        {
-          vectorType: "dense",
-          fieldName: "text_dense_e2e",
-          modelName: model.name,
-        },
-      ],
-    },
-  ];
-}
+import { LIVE } from "../e2e_helpers.js";
+import { pickTextDenseModel, textDenseEmbeddings } from "../live_support.js";
 
 describe("e2e embedding — full flow", () => {
-  it.skipIf(!TOKEN || !BUCKET_UID)(
+  it.skipIf(!LIVE)(
     "listModels → submit → wait until completed → results (with real bytes)",
     { timeout: 1_200_000 },
     async () => {
+      const bucketUid = LIVE!.buckets.embedding;
       const client = NeuroLinker.fromEnv();
 
       const models = await client.embedding.listModels();
@@ -53,8 +17,8 @@ describe("e2e embedding — full flow", () => {
       console.log(`[embedding e2e] picked model: ${model.name}`);
 
       const submit = await client.embedding.jobs.create({
-        bucketUid: BUCKET_UID!,
-        embeddings: buildEmbeddings(model),
+        bucketUid: bucketUid,
+        embeddings: textDenseEmbeddings(model),
       });
       const jobUid = (submit as Record<string, unknown>).job_uid as string;
       expect(typeof jobUid).toBe("string");
@@ -62,7 +26,7 @@ describe("e2e embedding — full flow", () => {
       console.log(`[embedding e2e] submitted job ${jobUid}`);
 
       const final = await waitForTerminalStatus<Record<string, unknown>>({
-        fetchStatus: () => client.embedding.jobs.get(BUCKET_UID!, jobUid),
+        fetchStatus: () => client.embedding.jobs.get(bucketUid, jobUid),
         extractStatus: (r) => {
           const s = (r as Record<string, unknown>).status;
           return typeof s === "string" ? s : undefined;
@@ -76,7 +40,7 @@ describe("e2e embedding — full flow", () => {
       console.log(`[embedding e2e] final status: ${(final as any).status}`);
       expect((final as any).status).toBe("completed");
 
-      const files = await client.embedding.results(BUCKET_UID!);
+      const files = await client.embedding.results(bucketUid);
       expect(typeof files).toBe("object");
       const names = Object.keys(files);
       expect(names.length).toBeGreaterThan(0);

@@ -2,22 +2,19 @@ import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import {
   NeuroLinker,
-  extractDocumentIds,
-  extractRequestUid,
   type CollectionSchemaInput,
-  type ContentInput,
   type FieldMappingInput,
   type VectorDBConfigInput,
 } from "../src/index.js";
 import { waitForTerminalStatus } from "../src/polling.js";
+import { LIVE } from "./e2e_helpers.js";
+import { EMBEDDING_FIELD, pickTextDenseModel, textDenseEmbeddings } from "./live_support.js";
 
-const TOKEN = process.env.NEUROLINKER_API_KEY;
-const PDF_URL = process.env.NEUROLINKER_TEST_PDF_URL;
 const VECTOR_DB_URI = process.env.NEUROLINKER_TEST_VECTOR_DB_URI;
 const VECTOR_DB_API_KEY = process.env.NEUROLINKER_TEST_VECTOR_DB_API_KEY;
 const VECTOR_DIM = Number(process.env.NEUROLINKER_TEST_VECTOR_DIM || "1024");
 
-const RUN = !!(TOKEN && PDF_URL && VECTOR_DB_URI && VECTOR_DB_API_KEY);
+const RUN = !!(LIVE && VECTOR_DB_URI && VECTOR_DB_API_KEY);
 
 const STRICT_TERMINAL = new Set(["completed", "failed"]);
 
@@ -25,24 +22,6 @@ const STRICT_TERMINAL = new Set(["completed", "failed"]);
 // (POST /collections returns ``already_existed=true``). Avoids accumulating
 // test collections on managed clusters with low limits (e.g. Zilliz free tier).
 const COLLECTION_NAME = "sdk_full_e2e_stable";
-
-interface BackendModel {
-  name: string;
-  vector_types?: string[];
-}
-
-async function pickTextDenseModel(client: NeuroLinker): Promise<BackendModel> {
-  const payload = await client.embedding.listModels();
-  const models = (payload as Record<string, unknown>).models as BackendModel[] | undefined;
-  if (!Array.isArray(models) || models.length === 0) {
-    throw new Error(`No internal embedding models returned: ${JSON.stringify(payload)}`);
-  }
-  const found = models.find((m) => (m.vector_types ?? []).includes("dense"));
-  if (!found) {
-    throw new Error(`No model with 'dense' vector_types in: ${JSON.stringify(models)}`);
-  }
-  return found;
-}
 
 describe("e2e full pipeline — extraction → bucket → chunking → embedding → vector_store", () => {
   it.skipIf(!RUN)(
@@ -55,25 +34,9 @@ describe("e2e full pipeline — extraction → bucket → chunking → embedding
       let bucketUid: string | undefined;
 
       try {
-        // -----------------------------------------------------------------
-        // 0) Extract a PDF
-        // -----------------------------------------------------------------
-        const submit = await client.extraction.extract({
-          urls: [PDF_URL!],
-          alias: "sdk-full-e2e",
-        });
-        const requestUid = extractRequestUid(submit);
-        expect(typeof requestUid).toBe("string");
-        expect(requestUid.length).toBeGreaterThan(0);
-        console.log(`[full e2e] extraction request ${requestUid} submitted`);
-
-        const extractFinal = await client.extraction.waitForRequest(requestUid);
-        expect((extractFinal as any).status ?? (extractFinal as any).data?.status).toBe(
-          "completed",
-        );
-        const docUids = extractDocumentIds(extractFinal);
-        expect(docUids.length).toBeGreaterThan(0);
-        console.log(`[full e2e] extraction completed → ${docUids.length} doc(s)`);
+        // The session's shared extraction (tests/live_setup.ts): submitting
+        // another would add minutes and exercise nothing new.
+        const { requestUid, documentIds: docUids } = LIVE!;
 
         // -----------------------------------------------------------------
         // 1) Bucket — create then link the extraction request
@@ -119,21 +82,8 @@ describe("e2e full pipeline — extraction → bucket → chunking → embedding
         // -----------------------------------------------------------------
         // 3) Embedding — internal text-dense model (no BYOK key)
         // -----------------------------------------------------------------
-        const model = await pickTextDenseModel(client);
-        const embeddings: ContentInput[] = [
-          {
-            contentType: "text",
-            inputs: ["content"],
-            vectors: [
-              {
-                vectorType: "dense",
-                fieldName: "text_dense_e2e",
-                modelName: model.name,
-              },
-            ],
-          },
-        ];
-
+        const model = pickTextDenseModel(await client.embedding.listModels());
+        const embeddings = textDenseEmbeddings(model);
         const embedSubmit = await client.embedding.jobs.create({
           bucketUid: bucket,
           embeddings,
@@ -179,7 +129,7 @@ describe("e2e full pipeline — extraction → bucket → chunking → embedding
         const fieldMappings: FieldMappingInput[] = [
           { name: "chunk_id", source: "item_id" },
           { name: "content", source: "chunk_content" },
-          { name: "text_dense", source: "text_dense_e2e" },
+          { name: "text_dense", source: EMBEDDING_FIELD },
         ];
         const loadSubmit = await client.vectorStore.jobs.create({
           bucketUid: bucket,

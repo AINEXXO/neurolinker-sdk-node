@@ -134,6 +134,41 @@ describe("extraction.extractFieldsFromMarkdown — mocks", () => {
     ).rejects.toThrow("bucketUid must be a non-empty string.");
   });
 
+  it.each([
+    ["item_type", "item_"],
+    ["chunk_content", "chunk_"],
+    ["meta_brand", "meta_"],
+    ["Meta_Brand", "meta_"],
+  ])("rejects a top-level field named %s (record namespace %s, no request sent)", async (name, prefix) => {
+    await expect(
+      makeClient().extraction.extractFieldsFromMarkdown({
+        jsonSchema: { type: "object", properties: { [name]: { type: "string" } } },
+        documentIds: [SOURCE_DOC],
+      }),
+    ).rejects.toThrow(
+      `$.properties.${name}: names starting with '${prefix}' are reserved for the fields Neurolinker adds to each chunk record. Rename the field.`,
+    );
+  });
+
+  it("accepts a reserved prefix inside a nested object", async () => {
+    const captured: { body?: any } = {};
+    server.use(
+      http.post(`${BASE_URL}/v1/extract-fields-from-markdown`, async ({ request }) => {
+        captured.body = await request.json();
+        return HttpResponse.json({ request_uid: "r", status: "PENDING", document_map: [], skipped: [] });
+      }),
+    );
+    const schema = {
+      type: "object",
+      properties: { supplier: { type: "object", properties: { item_code: { type: "string" } } } },
+    };
+    await makeClient().extraction.extractFieldsFromMarkdown({
+      jsonSchema: schema,
+      documentIds: [SOURCE_DOC],
+    });
+    expect(captured.body.json_schema).toEqual(schema);
+  });
+
   it("rejects an empty schema (no request sent)", async () => {
     await expect(
       makeClient().extraction.extractFieldsFromMarkdown({

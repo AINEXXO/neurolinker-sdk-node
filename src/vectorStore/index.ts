@@ -6,6 +6,7 @@ export {
   FieldMapping,
   ScalarDType,
   VectorDBConfig,
+  VectorDBProvider,
   toCollectionSchemaPayload,
   toFieldDefPayload,
   toFieldMappingPayload,

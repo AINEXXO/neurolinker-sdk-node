@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { Content, EmbeddingVector } from "../../src/index.js";
+import {
+  Content,
+  EMBEDDING_INPUTS,
+  EmbeddingContentType,
+  EmbeddingVector,
+} from "../../src/index.js";
 import { contentToPayload } from "../../src/embedding/models.js";
 
 describe("embedding Zod validation", () => {
@@ -68,6 +73,46 @@ describe("embedding Zod validation", () => {
     expect(res.error?.issues[0].message).toBe("inputs must contain at least one field");
   });
 
+  it.each(["item_", "chunk_", "meta_"])(
+    "EmbeddingVector names the reserved prefix %s in the error",
+    (prefix) => {
+      const res = EmbeddingVector.safeParse({
+        vectorType: "dense",
+        fieldName: `${prefix}vec`,
+        modelName: "ainexxo-bge-m3",
+      });
+      expect(res.success).toBe(false);
+      expect(res.error?.issues[0].message).toBe(
+        `fieldName cannot start with '${prefix}' - reserved namespace for internal fields. Got: '${prefix}vec'`,
+      );
+    },
+  );
+
+  // chunk_index is caught first by the chunk_ prefix, as in the API.
+  it.each(["id", "content", "header_path", "file_name", "pages", "document_id", "token_count"])(
+    "EmbeddingVector rejects the chunk record field name %s",
+    (fieldName) => {
+      const res = EmbeddingVector.safeParse({
+        vectorType: "dense",
+        fieldName,
+        modelName: "ainexxo-bge-m3",
+      });
+      expect(res.success).toBe(false);
+      expect(res.error?.issues[0].message).toBe(
+        `fieldName '${fieldName}' is reserved for chunk record fields and cannot be used as a vector name.`,
+      );
+    },
+  );
+
+  it("EmbeddingVector accepts a name that only contains a chunk field name", () => {
+    for (const fieldName of ["content_dense", "text_pages"]) {
+      expect(
+        EmbeddingVector.safeParse({ vectorType: "dense", fieldName, modelName: "ainexxo-bge-m3" })
+          .success,
+      ).toBe(true);
+    }
+  });
+
   it("EmbeddingVector rejects fieldName starting with item_/chunk_", () => {
     expect(() =>
       EmbeddingVector.parse({
@@ -85,61 +130,58 @@ describe("embedding Zod validation", () => {
     ).toThrow();
   });
 
-  it("Content accepts valid text/image/table inputs", () => {
-    const text = Content.parse({
-      contentType: "text",
-      inputs: ["content", "header_path"],
-      vectors: [
-        {
-          vectorType: "dense",
-          fieldName: "text_dense",
-          modelName: "ainexxo-bge-m3",
-        },
-      ],
-    });
-    const image = Content.parse({
-      contentType: "image",
-      inputs: ["image_base64", "description", "legend"],
-      vectors: [
-        {
-          vectorType: "dense",
-          fieldName: "image_dense",
-          modelName: "jina_ai/jina-embeddings-v4",
-          apiKey: "jina-key",
-        },
-      ],
-    });
-    const table = Content.parse({
-      contentType: "table",
-      inputs: ["content", "description", "data"],
-      vectors: [
-        {
-          vectorType: "dense",
-          fieldName: "table_dense",
-          modelName: "text-embedding-3-small",
-          apiKey: "sk-key",
-        },
-      ],
-    });
-    expect(text.contentType).toBe("text");
-    expect(image.contentType).toBe("image");
-    expect(table.contentType).toBe("table");
+  it("the item types are text, table, chart and image", () => {
+    expect(EmbeddingContentType.options).toEqual(["text", "table", "chart", "image"]);
+    expect([...EMBEDDING_INPUTS]).toEqual(["content", "description", "header_path"]);
   });
 
-  it("Content rejects invalid inputs for contentType", () => {
-    expect(() =>
-      Content.parse({
-        contentType: "text",
-        inputs: ["image_base64"],
+  it.each(["text", "table", "chart", "image"] as const)(
+    "Content %s accepts content, description and header_path",
+    (contentType) => {
+      const parsed = Content.parse({
+        contentType,
+        inputs: ["content", "description", "header_path"],
+        vectors: [{ vectorType: "dense", fieldName: `${contentType}_dense`, modelName: "ainexxo-bge-m3" }],
+      });
+      expect(contentToPayload(parsed)).toEqual({
+        content_type: contentType,
+        inputs: ["content", "description", "header_path"],
         vectors: [
-          {
-            vectorType: "dense",
-            fieldName: "text_dense",
-            modelName: "ainexxo-bge-m3",
-          },
+          { vector_type: "dense", field_name: `${contentType}_dense`, model_name: "ainexxo-bge-m3" },
         ],
-      }),
-    ).toThrow(/Invalid input/);
+      });
+    },
+  );
+
+  it.each([
+    ["image", ["image_base64", "description"], "image_base64"],
+    ["image", ["extracted_text", "legend"], "extracted_text, legend"],
+    ["table", ["data", "content"], "data"],
+    ["chart", ["legend"], "legend"],
+    ["text", ["text"], "text"],
+  ] as const)(
+    "Content %s rejects removed or unknown inputs %j, listing the allowed ones",
+    (contentType, inputs, invalid) => {
+      const res = Content.safeParse({
+        contentType,
+        inputs,
+        vectors: [{ vectorType: "dense", fieldName: "v", modelName: "ainexxo-bge-m3" }],
+      });
+      expect(res.success).toBe(false);
+      expect(res.error?.issues.map((i) => i.message)).toEqual([
+        `Invalid inputs for contentType '${contentType}': ${invalid}. Allowed inputs: content, description, header_path`,
+      ]);
+    },
+  );
+
+  it("Content rejects an unknown contentType", () => {
+    expect(
+      Content.safeParse({
+        contentType: "figure",
+        inputs: ["content"],
+        vectors: [{ vectorType: "dense", fieldName: "v", modelName: "ainexxo-bge-m3" }],
+      }).success,
+    ).toBe(false);
   });
 
   it("Content rejects empty vectors list", () => {

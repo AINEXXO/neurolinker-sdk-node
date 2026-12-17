@@ -36,7 +36,7 @@ function buildVdbConfig(): VectorDBConfigInput {
 function buildFieldMappings(): FieldMappingInput[] {
   return [
     { name: "chunk_id", source: "item_id" },
-    { name: "content", source: "item_content" },
+    { name: "content", source: "chunk_content" },
     { name: "text_dense", source: "text_dense_e2e" },
   ];
 }

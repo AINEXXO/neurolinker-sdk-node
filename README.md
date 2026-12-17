@@ -144,7 +144,7 @@ PDF processing — full extraction or schema-based field extraction. The two pip
 Both reserve credits at submit time on a per-page basis (see the platform documentation for pricing).
 
 - `client.extraction.extract({ documents?, urls?, alias?, description?, enrichmentMode?, tableReread? })`
-Submit a full-extraction job. Provide **either** `documents: [{ filename: "file.pdf", content: <Buffer> }]` (local PDF) **or** `urls: ["https://..."]` (PDF URLs). The two are mutually exclusive - exactly one is required. Optional `enrichmentMode` is `"base"` (Picture/Table get description only) or `"turbo"` (description + `extracted_text` + `legend` with neighbouring-page context). Omit to use the backend default. Optional `tableReread` (server default `true`) re-reads every page that has a table or a chart with a large vision model and keeps its reading of those tables and chart data: more accurate, slower (one extra model call per such page) and more costly. `false` keeps the layout model's reading.
+Submit a full-extraction job. Provide **either** `documents: [{ filename: "file.pdf", content: <Buffer> }]` (local PDF) **or** `urls: ["https://..."]` (PDF URLs). The two are mutually exclusive - exactly one is required. Optional `enrichmentMode` is `"base"`, the default and only mode: one model call per content type per page writes a description of each picture and table. Optional `tableReread` (server default `true`) re-reads every page that has a table or a chart with a large vision model and keeps its reading of those tables and chart data: more accurate, slower (one extra model call per such page) and more costly. `false` keeps the layout model's reading.
 
 - `client.extraction.extractFields({ jsonSchema, documents?, urls?, alias?, description? })`
 Submit a field-extraction job. `jsonSchema` is required and must follow JSON Schema Draft 7 (supported subset). Provide **either** `documents: [{ filename: "file.pdf", content: <Buffer> }]` (local PDFs) **or** `urls: ["https://..."]` (PDF URLs). Same XOR rule as `extract`. Example:
@@ -178,7 +178,7 @@ await client.extraction.extractFields({
 After completion, retrieve the extracted fields via `client.extraction.documents.fields(documentIds)`.
 
 - `client.extraction.extractFieldsFromMarkdown({ jsonSchema, documentIds | bucketUid, alias?, description? })`
-Extract scalar fields from the markdown of **already full-extracted** documents - no re-upload. Name the documents with exactly one of `documentIds` (the `document_uid` values of completed full-extraction documents) or `bucketUid` (every document the bucket points at: the listed `docUids` of each source, or every full-extraction document of a source added without them); `jsonSchema` follows the same supported subset as `extractFields`. The response carries a `document_map` mapping each source `document_uid` to a new one - poll the batch with `waitForRequest(requestUid)` and retrieve the values via `documents.scalars(newIds)`. Use `extractMarkdownDocumentIds(submitResponse)` to pull the new ids. Example:
+Extract scalar fields from the markdown of **already full-extracted** documents - no re-upload. Name the documents with exactly one of `documentIds` (the `document_uid` values of completed full-extraction documents) or `bucketUid` (every document the bucket points at: the listed `docUids` of each source, or every full-extraction document of a source added without them); `jsonSchema` follows the same supported subset as `extractFields`; its top-level field names may not start with `item_`, `chunk_` or `meta_` (each field becomes the record key `meta_<name>` at vector load, next to the `item_*` and `chunk_*` keys). The response carries a `document_map` mapping each source `document_uid` to a new one - poll the batch with `waitForRequest(requestUid)` and retrieve the values via `documents.scalars(newIds)`. Use `extractMarkdownDocumentIds(submitResponse)` to pull the new ids. Example:
 
 ```ts
 await client.extraction.extractFieldsFromMarkdown({
@@ -361,13 +361,13 @@ Defaults when an option is omitted (applied by the server): `chunkSize` 512, `ch
 
 `tokenizer` measures `chunkSize` and overlap; match it to the embedding model you will use. `provider: "huggingface"` (the default provider) takes a Hugging Face Hub repository id (`org/model`); `provider: "tiktoken"` takes an OpenAI encoding, `cl100k_base` (`text-embedding-3-*`, `text-embedding-ada-002`) or `o200k_base`. Without `tokenizer` the server uses huggingface `BAAI/bge-m3`, the tokenizer of `ainexxo-bge-m3`. A Hugging Face repository that is missing, private or gated is rejected when the job is submitted.
 
-`metadataRequestUid` names a markdown field extraction run on the bucket (see `extractFieldsFromMarkdown`). It is recorded with the chunks, and the vector load joins its per-document fields on every record as `meta_<field>`.
+`metadataRequestUid` names a markdown field extraction run on the bucket (see `extractFieldsFromMarkdown`). Each chunk gets its document's fields as `metadata`, and the vector load gives them to every record as `meta_<field>`. To load other metadata, chunk again with another run, then embed and load.
 
 > Breaking change in 0.3.0: the old methods `section_greedy`, `md_header_level` and `block_window` and their options (`modelName`, `tMin`, `tMax`, `chunkAtLevel`, `overlapBlocks`, `overlapMode`) are removed; the API no longer accepts them. `SectionGreedyConfig`, `MdHeaderLevelConfig` and `BlockWindowConfig` are replaced by the five schemas above.
 
 ## Embedding
 
-Embedding jobs over a chunked bucket. Before configuring a job there are two quick choices to make: **which vector type(s)** to compute, and **which chunk fields** to feed in.
+Embedding jobs over a chunked bucket. Before configuring a job there are two quick choices to make: **which vector type(s)** to compute, and **which item fields** to feed in.
 
 ### Choosing dense vs sparse (vs both)
 
@@ -375,28 +375,35 @@ Embedding jobs over a chunked bucket. Before configuring a job there are two qui
 |---|---|---|
 | **Dense** | Semantic similarity — "find chunks that mean roughly the same thing". Default choice for general-purpose RAG retrieval. | Supported by all internal and external models. |
 | **Sparse** | Lexical / keyword matching — "find chunks that mention this exact term or phrase". Useful for technical jargon, entity names, code identifiers. | Only some internal models support sparse output; external providers typically offer dense only. |
-| **Both (hybrid)** | Best of both worlds. Configure dense **and** sparse on the same modality; combine the scores at query time on your vector DB. | Recommended when retrieval recall matters and you can afford the extra storage. |
+| **Both (hybrid)** | Best of both worlds. Configure dense **and** sparse on the same item type; combine the scores at query time on your vector DB. | Recommended when retrieval recall matters and you can afford the extra storage. |
 
 The available internal models and the vector types each one supports are listed by `client.embedding.listModels()` — call it at runtime to pick a compatible model. For external providers, refer to the provider's own documentation.
 
-### Available fields per modality
+### Item types and inputs
 
-`inputs` is the list of chunk fields concatenated before being passed to the embedding model. Each field is only valid on the content types marked below — using a field on the wrong modality is rejected at submit time.
+Chunking cuts each document into chunks, and each chunk into **embedding items**, the pieces that get embedded:
 
-| Field | Text | Image | Table | Description |
-|---|:---:|:---:|:---:|---|
-| `content` | ✓ | | ✓ | Main text payload for text chunks and table items |
-| `description` | | ✓ | ✓ | Semantic description generated for images/tables |
-| `extracted_text` | | ✓ | | OCR text extracted from the image |
-| `data` | | | ✓ | Structured table payload flattened for embedding |
-| `legend` | | ✓ | ✓ | Inline legend / explanatory note associated with the element |
-| `header_path` | ✓ | ✓ | ✓ | Parent header hierarchy prepended when requested |
-| `image_base64` | | ✓ | | Base64-encoded image bytes for vision-capable models |
+| `contentType` | What it is |
+|---|---|
+| `text` | The chunk's prose, one per chunk |
+| `table` | A table of the document |
+| `chart` | A picture whose data was read as a table |
+| `image` | Any other picture |
+
+`inputs` lists the item fields joined (one per line) into the text a vector is computed from. Every item type accepts the same three, and nothing else (any other input is rejected at submit time with the allowed list):
+
+| Input | What it gives |
+|---|---|
+| `content` | The item's content. Text: the prose, then one `[Table: ...]` / `[Chart: ...]` / `[Image: ...]` line per other item of its chunk, so their descriptions are searchable through the text vector. Table and chart: the rows (`Columns: a \| b`, then one line per row). Image: the text read in the picture, empty when none. |
+| `description` | The item's description from extraction (tables, charts, images; a text item has none) |
+| `header_path` | The headings above the chunk, joined with ` > `; always placed first |
+
+An item whose inputs are all empty gets no vector (for example an image with no description and no text in it). A sensible default: `content` and `header_path` for text, `description`, `content` and `header_path` for tables, charts and images.
 
 ### Methods
 
 - `client.embedding.jobs.create({ bucketUid, embeddings })`
-Submit an embedding job. Pass a flat list of `Content` blocks describing which content to embed (text / image / table), which chunk fields to use as input, and which dense / sparse vectors to compute.
+Submit an embedding job. Pass a flat list of `Content` blocks describing which item type to embed (`text` / `table` / `chart` / `image`), which item fields to use as input, and which dense / sparse vectors to compute.
 
 - `client.embedding.jobs.get(bucketUid, jobUid)`
 Retrieve the current state of an embedding job.
@@ -410,7 +417,7 @@ List the embedding models available on the backend.
 - `client.embedding.results(bucketUid)`
 Fetch the embedding output files for a bucket. Same shape as `chunking.results`.
 
-The primary Node SDK API is a flat list of `Content` entries. Each `Content` block declares a `contentType`, the `inputs` to concatenate, and one or more `EmbeddingVector`s to compute with that same input set. If you need different inputs for the same modality, create multiple `Content` entries with the same `contentType`.
+The primary Node SDK API is a flat list of `Content` entries. Each `Content` block declares a `contentType`, the `inputs` to concatenate, and one or more `EmbeddingVector`s to compute with that same input set. If you need different inputs for the same item type, create multiple `Content` entries with the same `contentType`.
 
 ```ts
 import { Content, EmbeddingVector } from "neurolinker-sdk";
@@ -437,17 +444,28 @@ const imageDense = EmbeddingVector.parse({
 const embeddings = [
   Content.parse({
     contentType: "text",
-    inputs: ["content"],
+    inputs: ["content", "header_path"],
     vectors: [textDense, textSparse],
   }),
   Content.parse({
     contentType: "image",
-    inputs: ["image_base64", "description"],
+    inputs: ["description", "content", "header_path"],
     vectors: [imageDense],
   }),
   Content.parse({
+    contentType: "chart",
+    inputs: ["description", "content", "header_path"],
+    vectors: [
+      EmbeddingVector.parse({
+        vectorType: "dense",
+        fieldName: "chart_dense",
+        modelName: "ainexxo-bge-m3",
+      }),
+    ],
+  }),
+  Content.parse({
     contentType: "table",
-    inputs: ["content", "description", "data"],
+    inputs: ["description", "content", "header_path"],
     vectors: [
       EmbeddingVector.parse({
         vectorType: "dense",
@@ -466,7 +484,7 @@ await client.embedding.jobs.create({
 ```
 
 Conventions worth knowing:
-- `fieldName` cannot start with `item_`, `chunk_` or `meta_` - those prefixes are reserved for the record's own fields and document metadata - and must be unique across the whole request. The name you pick is what you reference later as `source` in a `FieldMapping` when loading into a vector store, so keep it stable across runs of the same project.
+- `fieldName` cannot start with `item_`, `chunk_` or `meta_` - those prefixes are reserved for the record's own fields and document metadata - cannot be a chunk field name (`id`, `content`, `header_path`, `file_name`, `pages`, `document_id`, `token_count`, `chunk_index`), and must be unique across the whole request. The name you pick is what you reference later as `source` in a `FieldMapping` when loading into a vector store, so keep it stable across runs of the same project.
 - `Content.inputs` needs at least one field; `Content.vectors` is the inner list of vectors to compute for that content block.
 - `batchSize` (optional, positive integer) sets how many inputs go in one call to the embedding provider; the server default is 96, which fits the per-request limit of most providers.
 - Any other key on an `EmbeddingVector` is passed unchanged to the provider as a model parameter, for example `dimensions: 512` for `text-embedding-3-*` or `input_type: "document"` for Voyage. Write these keys as the provider names them (usually snake_case); the typed options above must use their camelCase names.
@@ -483,13 +501,13 @@ Bring your own cluster — the SDK upserts your embeddings into a collection on 
 - Qdrant
 - Pinecone
 
-You don't pass a `provider` field — it is detected from the URI of your cluster. Supply the URI and the cluster's connection token as `apiKey` on `VectorDBConfig`. The same `VectorDBConfig` is used by both `collections.create(...)` and `jobs.create(...)`.
+Supply the URI of your cluster and its connection token as `apiKey` on `VectorDBConfig`. The provider is detected from the URI's domain; set `provider` (`"milvus"`, `"pinecone"` or `"qdrant"`) when the domain does not tell. `namespace` is the Milvus database or the Pinecone namespace; Qdrant requires it empty. The same `VectorDBConfig` is used by both `collections.create(...)` and `jobs.create(...)`.
 
 - `client.vectorStore.collections.create({ collection, vectorDbConfig, database? })`
-Create a vector-store collection. Idempotent — returns `already_existed=true` if it already exists. `collection` accepts a `CollectionSchema` (or plain object). `vectorDbConfig` is a `VectorDBConfig` (or plain object) selecting the backend and its connection details. `database` is optional and provider-specific — set it according to your provider's documentation; Qdrant requires it empty.
+Create a vector-store collection. Idempotent - returns `already_existed=true` if it already exists. `collection` accepts a `CollectionSchema` (or plain object). `vectorDbConfig` is a `VectorDBConfig` (or plain object) selecting the backend and its connection details. `database` is the older name of `vectorDbConfig.namespace`; give at most one of them (two different values are rejected).
 
 - `client.vectorStore.jobs.create({ bucketUid, collectionName, fieldMappings, vectorDbConfig, database? })`
-Submit a vector-load job — reads the embedding output for `bucketUid` and writes it into `collectionName`. `fieldMappings` describes how chunk fields map to collection fields. `database` follows the same rule as above.
+Submit a vector-load job - reads the chunks and embeddings of `bucketUid` and writes one record per embedded item into `collectionName`. `fieldMappings` describes how record keys map to collection fields. `database` follows the same rule as above.
 
 - `client.vectorStore.jobs.get(bucketUid, jobUid)`
 Retrieve the current state of a vector-load job.
@@ -499,40 +517,33 @@ Poll until terminal status.
 
 Loading embeddings into a vector database needs three pieces: a `CollectionSchema` (the target collection's structure, made of `FieldDef` columns), a `VectorDBConfig` (cluster connection details), and a list of `FieldMapping`s (how to populate the collection columns from the embedded records).
 
-The `source` of a `FieldMapping` references one of these namespaces. The data has two levels:
+The `source` of a `FieldMapping` is a key of the record. Each record is one **embedding item** (see [Item types and inputs](#item-types-and-inputs)) together with its **chunk**: match against the item's vector, and give the LLM the chunk's `chunk_content`. For example, a chunk with a table and a chart gives three records (text, table, chart), and all three carry the same `chunk_content`.
 
-- **Parent chunk** — produced by the chunking step. Carries the full multimodal content of a section of the document (text plus inline figure/table descriptions). Typically what you feed to the LLM at retrieval time.
-- **Embedding items** — derived from the parent, one per modality present in the chunk: a text item with the chunk's text content, one image item per figure (with its description, image bytes, OCR text, legend…), one table item per table (with its content, data, and description). The vector embeddings live on these items.
-
-For example, a chunk containing 2 figures and 1 table produces 4 items (1 text + 2 image + 1 table). At query time you match against the items' vectors but typically retrieve the parent's `chunk_content` to give the LLM the surrounding context.
-
-| Namespace | When to use as `source` | Examples |
+| Namespace | What it holds | Keys |
 |---|---|---|
-| `chunk_*` | Per-chunk fields — typically the **context you feed to the LLM** at retrieval time. | `chunk_id`, `chunk_source_file`, `chunk_content` (full chunk, multimodal), `chunk_header_path`, `chunk_pages` |
-| `item_*` | Per-item fields — the row you upsert. | `item_id` (primary key), `item_element_type` (`text` / `image` / `table`) |
-| `meta_*` | Per-document metadata from a markdown field extraction run (`chunking` `metadataRequestUid`), one key per schema field. | `meta_issue_date`, `meta_total_amount` |
-| `<fieldName>` | The dense or sparse vector itself. | `text_dense`, `text_sparse` (the name you picked in `EmbeddingVector`) |
+| `item_*` | The embedded item | `item_id`, `item_type` (`text` / `table` / `chart` / `image`), `item_description` (table, chart, image), `item_url` (chart, image: the picture file) |
+| `chunk_*` | Its chunk, the same on every item of the chunk | `chunk_id`, `chunk_document_id`, `chunk_file_name`, `chunk_index`, `chunk_token_count`, `chunk_header_path`, `chunk_pages`, `chunk_content` |
+| `meta_*` | The chunk's document metadata, from the markdown field extraction run named by the chunking `metadataRequestUid`; absent without one | `meta_issue_date`, `meta_total_amount` |
+| `<fieldName>` | The dense or sparse vector itself | `text_dense`, `text_sparse` (the name you picked in `EmbeddingVector`) |
 
-`chunk_*` fields — available on every chunk regardless of which modality items it produced:
-
-| Source | Description |
+| Key | Description |
 |---|---|
-| `chunk_id` | Id of the parent chunk |
-| `chunk_source_file` | Document the chunk comes from |
-| `chunk_content` | Full chunk content (text plus inline figure/table descriptions) — typical LLM context at retrieval |
-| `chunk_header_path` | Section/heading hierarchy leading to the chunk |
-| `chunk_pages` | Pages spanned by the chunk |
+| `item_id` | Id of the item, unique in the bucket; a good primary key |
+| `item_type` | Which part of the chunk matched: `text`, `table`, `chart` or `image` |
+| `item_description` | Description of the table, chart or picture |
+| `item_url` | Link to the picture file of a chart or image |
+| `chunk_id` | Id of the chunk |
+| `chunk_document_id` | The document, as in the extraction results (`document_uid`) |
+| `chunk_file_name` | Document display name (no extension) |
+| `chunk_index` | Position of the chunk in its document, from 0 |
+| `chunk_token_count` | Size of the chunk in tokens |
+| `chunk_header_path` | Headings above the chunk: `A > B` in a `text` field, the list of titles in an `array` field, the `[{level, title}]` list in a `json` field |
+| `chunk_pages` | Pages the chunk comes from |
+| `chunk_content` | The whole chunk as an LLM reads it: headings, prose, and each table, chart or picture with its description, in document order. Map it for answering |
 
-Modality-specific `item_*` fields — each is only present on items of the corresponding modality:
+A key the item does not have (`item_url` on a table) is written empty. A vector of another item type (a table vector on a text record) gets an empty placeholder, because strict schemas need every vector field. The item's own content is not a record key (it is already in `chunk_content`): `item_content` and `item_token_count` are rejected, map `chunk_content` and `chunk_token_count` instead.
 
-| Source | Text | Image | Table | Description |
-|---|:---:|:---:|:---:|---|
-| `item_content` | ✓ | | ✓ | Text content for text items and flattened content for table items |
-| `item_description` | | ✓ | ✓ | Semantic description carried by image/table items |
-| `item_extracted_text` | | ✓ | | OCR text extracted from the image |
-| `item_data` | | | ✓ | Table data in key:value form |
-| `item_legend` | | ✓ | ✓ | Legend / inline explanatory text |
-| `item_image_base64` | | ✓ | | Base64-encoded image bytes |
+`source` also takes the same keys as dotted paths: `embedding_items.id`, `embedding_items.type`, `embedding_items.vectors.<fieldName>`, `metadata.<field>`, and the bare chunk keys (`content`, `header_path`, `file_name`, `pages`, ...).
 
 ```ts
 import {
@@ -556,7 +567,7 @@ const collection = CollectionSchema.parse({
 // Map each collection field to a source from one of the namespaces above.
 const fieldMappings = [
   FieldMapping.parse({ name: "chunk_id", source: "item_id" }),
-  FieldMapping.parse({ name: "content", source: "item_content" }),
+  FieldMapping.parse({ name: "content", source: "chunk_content" }),
   FieldMapping.parse({ name: "text_dense", source: "text_dense" }), // matches fieldName above
 ];
 
@@ -580,7 +591,7 @@ Supported `dtype` values: `text`, `int`, `float`, `bool`, `date` (ISO `YYYY-MM-D
 
 `nullable: true` (default `false`) lets records leave a scalar field empty, for example a document metadata value the document does not contain. Only non-primary scalar fields can be nullable. Milvus enforces it; schemaless providers ignore it.
 
-A `FieldMapping` can carry an optional scalar `dtype` (`text`, `int`, `float`, `bool`, `date`, `array`, `number_array`, `json`). When set, the load converts each value to it the same way for every provider (dates to `YYYY-MM-DD`, arrays to a list of text, ...); a value that cannot be converted is stored as an empty field, so pair it with a `nullable` collection field. Example: `FieldMapping.parse({ name: "issue_date", source: "meta_issue_date", dtype: "date" })`.
+A `FieldMapping` can carry an optional `dtype`. A scalar one (`text`, `int`, `float`, `bool`, `date`, `array`, `number_array`, `json`) turns on value conversion: the load converts each value to it the same way for every provider (dates to `YYYY-MM-DD`, arrays to a list of text, ...); a value that cannot be converted is stored as an empty field, so pair it with a `nullable` collection field. Example: `FieldMapping.parse({ name: "issue_date", source: "meta_issue_date", dtype: "date" })`. Vector fields may carry `dense_vector` or `sparse_vector`.
 
 Provider-specific settings live in two places:
 
@@ -843,7 +854,7 @@ const loadJob = await client.vectorStore.jobs.create({
   collectionName: "my_collection",
   fieldMappings: [
     FieldMapping.parse({ name: "chunk_id", source: "item_id" }),
-    FieldMapping.parse({ name: "content", source: "item_content" }),
+    FieldMapping.parse({ name: "content", source: "chunk_content" }),
     FieldMapping.parse({ name: "text_dense", source: "text_dense" }),
   ],
   vectorDbConfig: vdb,

@@ -40,8 +40,11 @@ export {
 // Embedding
 export {
   Content,
+  EMBEDDING_INPUTS,
+  EmbeddingContentType,
   EmbeddingVector,
   type ContentInput,
+  type EmbeddingInput,
   type EmbeddingVectorInput,
 } from "./embedding/index.js";
 
@@ -54,6 +57,7 @@ export {
   FieldMapping,
   ScalarDType,
   VectorDBConfig,
+  VectorDBProvider,
   type CollectionSchemaInput,
   type FieldDefInput,
   type FieldMappingInput,

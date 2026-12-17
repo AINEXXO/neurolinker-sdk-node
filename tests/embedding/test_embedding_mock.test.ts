@@ -105,7 +105,7 @@ describe("embedding.jobs.create", () => {
         },
         {
           contentType: "image",
-          inputs: ["image_base64", "description"],
+          inputs: ["description", "content"],
           vectors: [
             {
               vectorType: "dense",

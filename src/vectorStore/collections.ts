@@ -5,6 +5,7 @@ import {
   CollectionSchemaInput,
   VectorDBConfig,
   VectorDBConfigInput,
+  resolveNamespace,
   toCollectionSchemaPayload,
   toVectorDBConfigPayload,
 } from "./models.js";
@@ -16,18 +17,25 @@ export class CollectionsResource {
     private readonly timeoutS: number,
   ) {}
 
+  /**
+   * POST /v1/vector-store/collections: create the collection (idempotent).
+   * `database` is the older name of `vectorDbConfig.namespace`; give at most
+   * one of them.
+   */
   async create(args: {
     collection: CollectionSchemaInput;
     vectorDbConfig: VectorDBConfigInput;
     database?: string;
   }): Promise<Record<string, unknown>> {
     const collection = parseOrThrow(CollectionSchema, args.collection, "collection");
-    const vectorDbConfig = parseOrThrow(VectorDBConfig, args.vectorDbConfig, "vectorDbConfig");
+    const vectorDbConfig = resolveNamespace(
+      parseOrThrow(VectorDBConfig, args.vectorDbConfig, "vectorDbConfig"),
+      args.database,
+    );
 
     const payload = {
       collection: toCollectionSchemaPayload(collection),
       vector_db_config: toVectorDBConfigPayload(vectorDbConfig),
-      database: args.database ?? "",
     };
 
     return await fetchJson({

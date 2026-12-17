@@ -2,9 +2,16 @@ import { NeuroLinkerConfigError } from "../errors.js";
 import { buildUrl, fetchJson, fetchMultipart } from "../http.js";
 
 export type DocumentUpload = { filename: string; content: Buffer };
-export type EnrichmentMode = "base" | "turbo";
+/** How pictures and tables are described during full extraction. `"base"`
+ * (the server default, and the only mode): one model call per content type
+ * per page writes each element's description. */
+export type EnrichmentMode = "base";
 
-const VALID_ENRICHMENT_MODES = new Set<EnrichmentMode>(["base", "turbo"]);
+const VALID_ENRICHMENT_MODES = new Set<EnrichmentMode>(["base"]);
+// Top-level metadata field names may not start with these: each field reaches
+// the vector load as `meta_<name>`, next to the record's `item_*` and `chunk_*`
+// keys (same rule as the API).
+const RECORD_PREFIXES = ["item_", "chunk_", "meta_"] as const;
 
 interface FormPayloadFields {
   urls?: string[];
@@ -57,6 +64,24 @@ function validateJsonSchema(jsonSchema: unknown): asserts jsonSchema is Record<s
   }
   if (Object.keys(jsonSchema).length === 0) {
     throw new NeuroLinkerConfigError("json_schema cannot be empty.");
+  }
+}
+
+/**
+ * Reject a markdown field extraction schema whose top-level property names
+ * start with a record namespace (`item_`, `chunk_`, `meta_`, any case), as
+ * the API does. Nested properties never become record fields.
+ */
+function validateNoReservedFieldNames(jsonSchema: Record<string, unknown>): void {
+  const properties = jsonSchema.properties;
+  if (!properties || typeof properties !== "object") return;
+  for (const key of Object.keys(properties)) {
+    const prefix = RECORD_PREFIXES.find((p) => key.toLowerCase().startsWith(p));
+    if (prefix !== undefined) {
+      throw new NeuroLinkerConfigError(
+        `$.properties.${key}: names starting with '${prefix}' are reserved for the fields Neurolinker adds to each chunk record. Rename the field.`,
+      );
+    }
   }
 }
 
@@ -204,13 +229,16 @@ export class ExtractResource {
    * `document_map` mapping each source `document_uid` to a new one: use the new
    * ids for polling (`status.request` / `waitForRequest`) and retrieval
    * (`documents.scalars`). See `extractMarkdownDocumentIds`. Source documents
-   * rejected at submit are listed in the response's `skipped`.
+   * rejected at submit are listed in the response's `skipped`. Top-level
+   * schema fields may not start with `item_`, `chunk_` or `meta_`: each field
+   * becomes the record key `meta_<name>` at vector load.
    */
   async extractFieldsFromMarkdown(
     args: MarkdownFieldExtractionArgs,
   ): Promise<Record<string, unknown>> {
     validateMarkdownTargets(args.documentIds, args.bucketUid);
     validateJsonSchema(args.jsonSchema);
+    validateNoReservedFieldNames(args.jsonSchema);
 
     const url = buildUrl(this.baseUrl, "/v1/extract-fields-from-markdown");
     const body: Record<string, unknown> = {};

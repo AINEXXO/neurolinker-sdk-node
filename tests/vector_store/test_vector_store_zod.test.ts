@@ -149,15 +149,33 @@ describe("vector_store Zod validation", () => {
       apiKey: "sk-1",
     });
     expect(toVectorDBConfigPayload(parsed)).toEqual({
-      uri: "https://x.zilliz.com",
+      endpoint: "https://x.zilliz.com",
       timeout: 300,
       api_key: "sk-1",
     });
   });
 
-  it("toFieldMappingPayload preserves shape", () => {
+  it("VectorDBConfig provider is one of milvus, pinecone, qdrant", () => {
+    for (const provider of ["milvus", "pinecone", "qdrant"]) {
+      expect(VectorDBConfig.safeParse({ uri: "https://x", provider }).success).toBe(true);
+    }
+    expect(VectorDBConfig.safeParse({ uri: "https://x", provider: "weaviate" }).success).toBe(false);
+  });
+
+  it("toFieldMappingPayload sends destination_field and source_field", () => {
     const parsed = FieldMapping.parse({ name: "chunk_id", source: "item_id" });
-    expect(toFieldMappingPayload(parsed)).toEqual({ name: "chunk_id", source: "item_id" });
+    expect(toFieldMappingPayload(parsed)).toEqual({
+      destination_field: "chunk_id",
+      source_field: "item_id",
+    });
+  });
+
+  it("FieldMapping rejects a removed source with what to map instead", () => {
+    const res = FieldMapping.safeParse({ name: "text", source: "item_content" });
+    expect(res.success).toBe(false);
+    expect(res.error?.issues[0].message).toBe(
+      "'item_content' was removed: map 'chunk_content', the text an LLM reads.",
+    );
   });
 
   it.each(["date", "array", "number_array"] as const)("FieldDef accepts the %s dtype", (dtype) => {
@@ -193,13 +211,17 @@ describe("vector_store Zod validation", () => {
     }
   });
 
-  it("FieldMapping dtype accepts scalar dtypes only and is sent when set", () => {
-    for (const dtype of ScalarDType.options) {
+  it("FieldMapping dtype accepts scalar and vector dtypes and is sent when set", () => {
+    for (const dtype of [...ScalarDType.options, "dense_vector", "sparse_vector"] as const) {
       const parsed = FieldMapping.parse({ name: "n", source: "meta_x", dtype });
-      expect(toFieldMappingPayload(parsed)).toEqual({ name: "n", source: "meta_x", dtype });
+      expect(toFieldMappingPayload(parsed)).toEqual({
+        destination_field: "n",
+        source_field: "meta_x",
+        dtype,
+      });
     }
-    for (const dtype of ["dense_vector", "sparse_vector", "string"]) {
-      expect(FieldMapping.safeParse({ name: "n", source: "meta_x", dtype }).success).toBe(false);
-    }
+    expect(FieldMapping.safeParse({ name: "n", source: "meta_x", dtype: "string" }).success).toBe(
+      false,
+    );
   });
 });

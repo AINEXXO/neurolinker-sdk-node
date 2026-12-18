@@ -8,7 +8,12 @@ import "dotenv/config";
 import { randomUUID } from "node:crypto";
 import type { GlobalSetupContext } from "vitest/node";
 import { NeuroLinker, extractDocumentIds, extractRequestUid } from "../src/index.js";
-import { type LiveState, pickTextDenseModel, textDenseEmbeddings } from "./live_support.js";
+import {
+  type LiveState,
+  dropStaleTestCollections,
+  pickTextDenseModel,
+  textDenseEmbeddings,
+} from "./live_support.js";
 
 // The one long wait of the run, so it does not use the per-test timeout.
 const SHARED_EXTRACTION_TIMEOUT_S = 1800;
@@ -21,6 +26,18 @@ export default async function setup({ provide }: GlobalSetupContext) {
   if (!process.env.NEUROLINKER_API_KEY || !pdfUrl) {
     provide("live", null);
     return;
+  }
+
+  // Drop the vector-store test collections a killed earlier run left behind.
+  const vectorDbUri = process.env.NEUROLINKER_TEST_VECTOR_DB_URI;
+  const vectorDbApiKey = process.env.NEUROLINKER_TEST_VECTOR_DB_API_KEY;
+  if (vectorDbUri && vectorDbApiKey) {
+    try {
+      const dropped = await dropStaleTestCollections(vectorDbUri, vectorDbApiKey);
+      if (dropped.length) console.log(`[live setup] dropped stale test collections: ${dropped}`);
+    } catch (e) {
+      console.warn("[live setup] could not drop stale test collections:", e);
+    }
   }
 
   const client = NeuroLinker.fromEnv({ timeoutS: SHARED_EXTRACTION_TIMEOUT_S });

@@ -8,7 +8,13 @@ import {
 } from "../src/index.js";
 import { waitForTerminalStatus } from "../src/polling.js";
 import { LIVE } from "./e2e_helpers.js";
-import { EMBEDDING_FIELD, pickTextDenseModel, textDenseEmbeddings } from "./live_support.js";
+import {
+  EMBEDDING_FIELD,
+  dropTestCollection,
+  newTestCollectionName,
+  pickTextDenseModel,
+  textDenseEmbeddings,
+} from "./live_support.js";
 
 const VECTOR_DB_URI = process.env.NEUROLINKER_TEST_VECTOR_DB_URI;
 const VECTOR_DB_API_KEY = process.env.NEUROLINKER_TEST_VECTOR_DB_API_KEY;
@@ -17,11 +23,6 @@ const VECTOR_DIM = Number(process.env.NEUROLINKER_TEST_VECTOR_DIM || "1024");
 const RUN = !!(LIVE && VECTOR_DB_URI && VECTOR_DB_API_KEY);
 
 const STRICT_TERMINAL = new Set(["completed", "failed"]);
-
-// Fixed collection name — re-runs are idempotent on the vector DB side
-// (POST /collections returns ``already_existed=true``). Avoids accumulating
-// test collections on managed clusters with low limits (e.g. Zilliz free tier).
-const COLLECTION_NAME = "sdk_full_e2e_stable";
 
 describe("e2e full pipeline — extraction → bucket → chunking → embedding → vector_store", () => {
   it.skipIf(!RUN)(
@@ -32,6 +33,8 @@ describe("e2e full pipeline — extraction → bucket → chunking → embedding
       const suffix = randomUUID().replace(/-/g, "").slice(0, 8);
       const bucketName = `sdk-full-e2e-${suffix}`;
       let bucketUid: string | undefined;
+      // A collection no run has used, so the create path really runs; dropped at the end.
+      const collectionName = newTestCollectionName("node_full_pipeline");
 
       try {
         // The session's shared extraction (tests/live_setup.ts): submitting
@@ -107,10 +110,10 @@ describe("e2e full pipeline — extraction → bucket → chunking → embedding
         console.log(`[full e2e] embedding ${embedJobUid} completed`);
 
         // -----------------------------------------------------------------
-        // 4) Vector store — create collection (idempotent) + load job
+        // 4) Vector store — create a new collection + load job
         // -----------------------------------------------------------------
         const collection: CollectionSchemaInput = {
-          name: COLLECTION_NAME,
+          name: collectionName,
           description: "Cross-module SDK E2E test collection",
           fields: [
             { name: "chunk_id", dtype: "text", isPrimary: true },
@@ -125,6 +128,7 @@ describe("e2e full pipeline — extraction → bucket → chunking → embedding
           vectorDbConfig: vdb,
         });
         expect((createResp as any).success).toBe(true);
+        expect((createResp as any).already_existed).toBe(false);
 
         const fieldMappings: FieldMappingInput[] = [
           { name: "chunk_id", source: "item_id" },
@@ -133,7 +137,7 @@ describe("e2e full pipeline — extraction → bucket → chunking → embedding
         ];
         const loadSubmit = await client.vectorStore.jobs.create({
           bucketUid: bucket,
-          collectionName: COLLECTION_NAME,
+          collectionName,
           fieldMappings,
           vectorDbConfig: vdb,
         });
@@ -153,10 +157,15 @@ describe("e2e full pipeline — extraction → bucket → chunking → embedding
           identifier: `vector-load job ${loadJobUid}`,
         });
         expect((loadFinal as any).status).toBe("completed");
-        expect((loadFinal as any).collection_name).toBe(COLLECTION_NAME);
+        expect((loadFinal as any).collection_name).toBe(collectionName);
         console.log(`[full e2e] vector load ${loadJobUid} completed`);
       } finally {
         // Best-effort cleanup — never raise from teardown.
+        try {
+          await dropTestCollection(VECTOR_DB_URI!, VECTOR_DB_API_KEY!, collectionName);
+        } catch (e) {
+          console.warn(`[full e2e cleanup] drop collection ${collectionName}:`, e);
+        }
         if (bucketUid) {
           try {
             await client.management.buckets.delete(bucketUid);

@@ -1,10 +1,17 @@
-import { defineConfig } from "vitest/config";
+import { configDefaults, defineConfig } from "vitest/config";
+
+// Live tests call a real NeuroLinker deployment. They run only with
+// vitest.live.config.ts (`npm run test:live`), never with the unit tests.
+export const LIVE_TEST_FILES = [
+  "tests/**/e2e_*.test.ts",
+  "tests/test_e2e_*.test.ts",
+  "tests/test_smoke_*.test.ts",
+];
 
 export default defineConfig({
   test: {
     environment: "node",
     setupFiles: ["tests/setup.ts"],
-    // E2E can take longer than unit tests
-    testTimeout: Number(process.env.NEUROLINKER_E2E_TIMEOUT_S || 600) * 1000,
+    exclude: [...configDefaults.exclude, ...LIVE_TEST_FILES],
   },
 });
